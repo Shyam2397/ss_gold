@@ -43,11 +43,20 @@ const APPLY_MAX = 3000;
 
 export default function PhotoStudio({
   initialFile = null,
+  initialAdjustments = null,
   onApply = null,
   onClose = null,
   embedded = false,
 } = {}) {
-  const [history, dispatch] = useReducer(historyReducer, undefined, createInitialHistory);
+  // Seed the edit tree from a previous session so reopening the editor on an
+  // already-applied photo restores every slider instead of starting blank.
+  const [history, dispatch] = useReducer(
+    historyReducer,
+    initialAdjustments,
+    (init) => (init
+      ? { past: [], present: init, future: [], lastGroup: null, lastTime: 0 }
+      : createInitialHistory()),
+  );
   const adjustments = history.present;
 
   const [source, setSource] = useState(null); // { source, width, height, name, type, size }
@@ -68,6 +77,7 @@ export default function PhotoStudio({
 
   const canvasRef = useRef(null);
   const inputRef = useRef(null);
+  const loadedFileRef = useRef(null); // what was actually opened (initial file or a drop)
   const previewSourceRef = useRef(null); // geometry-applied, unprocessed ImageData
   const renderTimer = useRef(null);
   const toastTimer = useRef(null);
@@ -76,18 +86,22 @@ export default function PhotoStudio({
 
   /* ---------------------------------------------------------- loading */
 
-  const openFile = useCallback(async (file) => {
+  const openFile = useCallback(async (file, options = {}) => {
     if (!file) return;
+    const { keepAdjustments = false } = options;
     setLoading(true);
     setError(null);
     try {
       const loaded = await loadImageFile(file);
+      loadedFileRef.current = file;
       setSource(loaded);
       setZoom(1);
       setPan({ x: 0, y: 0 });
       setIsCropping(false);
       setShowOriginal(false);
-      dispatch({ type: 'RESET_ALL', silent: true });
+      // Keep the restored tree when reopening a previously-edited photo;
+      // otherwise a fresh image starts from defaults.
+      if (!keepAdjustments) dispatch({ type: 'RESET_ALL', silent: true });
     } catch (err) {
       setError(err.message || 'Failed to open image');
     } finally {
@@ -97,7 +111,7 @@ export default function PhotoStudio({
 
   // When launched as an embedded editor, open the provided image immediately.
   useEffect(() => {
-    if (initialFile) openFile(initialFile);
+    if (initialFile) openFile(initialFile, { keepAdjustments: Boolean(initialAdjustments) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFile]);
 
@@ -249,8 +263,13 @@ export default function PhotoStudio({
     // Nothing edited and the original file/URL is still available: hand it back
     // untouched so we do not add a lossy JPEG re-encode for no reason (and do
     // not accumulate generation loss across repeated open/apply cycles).
-    if (isDefaultAdjustments(adjustments) && typeof initialFile === 'string' && initialFile) {
-      onApply(initialFile);
+    if (
+      isDefaultAdjustments(adjustments)
+      && typeof initialFile === 'string'
+      && initialFile
+      && loadedFileRef.current === initialFile
+    ) {
+      onApply(initialFile, { adjustments });
       return;
     }
 
@@ -281,7 +300,7 @@ export default function PhotoStudio({
       ctx.fillRect(0, 0, finalCanvas.width, finalCanvas.height);
       ctx.drawImage(temp, 0, 0);
 
-      onApply(finalCanvas.toDataURL('image/jpeg', 0.95));
+      onApply(finalCanvas.toDataURL('image/jpeg', 0.95), { adjustments });
     } catch (err) {
       setError(err.message || 'Apply failed');
     } finally {
@@ -304,7 +323,7 @@ export default function PhotoStudio({
 
   return (
     <div
-      className="flex flex-col overflow-hidden bg-slate-50"
+      className="relative flex flex-col overflow-hidden bg-slate-50"
       style={{ height: embedded ? '100%' : 'calc(100dvh - 4rem)' }}
     >
       {/* Header / toolbar */}
@@ -316,13 +335,11 @@ export default function PhotoStudio({
           <div className="leading-tight">
             <h1 className="text-sm font-semibold text-slate-800">Photo Studio</h1>
             <p className="text-[10px] text-slate-400">
-              {source ? (
-                <>
-                  {source.name} · {outSize?.width}×{outSize?.height} · {formatBytes(source.size)}
-                </>
-              ) : (
-                'Non-destructive editor'
-              )}
+              {source
+                ? [source.name, outSize ? `${outSize.width}×${outSize.height}` : null, formatBytes(source.size)]
+                    .filter(Boolean)
+                    .join(' · ')
+                : 'Non-destructive editor'}
             </p>
           </div>
         </div>
@@ -412,11 +429,15 @@ export default function PhotoStudio({
         <div
           className={cn('relative flex min-h-0 min-w-0 flex-1 flex-col', dragging && 'ring-2 ring-inset ring-[#C69A32]')}
           onDragOver={(event) => {
+            // In embedded mode the host owns the source image, so dropping a
+            // replacement here would desync it from the parent. Ignore drops.
+            if (embedded) return;
             event.preventDefault();
             setDragging(true);
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={(event) => {
+            if (embedded) return;
             event.preventDefault();
             setDragging(false);
             openFile(event.dataTransfer.files?.[0]);

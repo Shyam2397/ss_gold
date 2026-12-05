@@ -65,23 +65,17 @@ export function renderFull(imageData, adjustments) {
   });
 }
 
-export function computeHistogramAsync(imageData) {
-  const w = ensureWorker();
-  const id = ++seq;
-  return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject, kind: 'histogram' });
-    const buffer = imageData.data.slice().buffer;
-    w.postMessage(
-      { id, type: 'histogram', buffer, width: imageData.width, height: imageData.height },
-      [buffer]
-    );
-  });
-}
-
+/**
+ * Tear the shared worker down (e.g. on app teardown). Any in-flight requests
+ * are rejected so their callers don't hang forever, and the worker is
+ * recreated lazily on the next render.
+ */
 export function terminateProcessor() {
-  if (worker) {
-    worker.terminate();
-    worker = null;
-    pending.clear();
-  }
+  latestRenderId = 0;
+  if (!worker) return;
+  worker.terminate();
+  worker = null;
+  const error = new Error('Processor terminated');
+  pending.forEach((entry) => entry.reject(error));
+  pending.clear();
 }

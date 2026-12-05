@@ -110,9 +110,11 @@ const PhotoTesting = () => {
   const [photoScale, setPhotoScale] = useState(1);
   const [editorOpen, setEditorOpen] = useState(false);
   const [arrows, setArrows] = useState([]);
-  // Pristine copy of the uploaded photo, kept so every Studio edit re-applies
-  // from the original instead of re-encoding an already-edited (lossy) image.
+  // Original upload kept as the base so Studio re-edits stay non-destructive,
+  // plus the adjustment tree from the last Apply so sliders are restored on
+  // reopen while the card still shows the flattened result.
   const [originalPhotoUrl, setOriginalPhotoUrl] = useState(null);
+  const [studioAdjustments, setStudioAdjustments] = useState(null);
 
   const { handleTokenSearch, resetForm } = useTokenSearch(dispatch);
 
@@ -232,6 +234,7 @@ const PhotoTesting = () => {
     if (!file) {
       dispatch({ type: 'UPDATE_FORM_DATA', payload: { photoUrl: null } });
       setOriginalPhotoUrl(null);
+      setStudioAdjustments(null);
       setPhotoScale(1);
       setArrows([]);
       return;
@@ -245,6 +248,7 @@ const PhotoTesting = () => {
     const reader = new FileReader();
     reader.onload = (event) => {
       setOriginalPhotoUrl(event.target.result);
+      setStudioAdjustments(null);
       dispatch({ type: 'UPDATE_FORM_DATA', payload: { photoUrl: event.target.result } });
       setPhotoScale(1);
       setArrows(createDefaultArrows());
@@ -253,11 +257,13 @@ const PhotoTesting = () => {
     reader.readAsDataURL(file);
   }, [dispatch]);
 
-  // Clear annotations whenever the photo is gone (e.g. after a token reset).
+  // Clear annotations and the Studio edit history whenever the photo is gone
+  // (e.g. after a token reset).
   useEffect(() => {
     if (!formData.photoUrl) {
       setArrows([]);
       setOriginalPhotoUrl(null);
+      setStudioAdjustments(null);
     }
   }, [formData.photoUrl]);
 
@@ -278,8 +284,9 @@ const PhotoTesting = () => {
     setEditorOpen(true);
   }, [formData.photoUrl]);
 
-  const handleApplyEdited = useCallback((dataUrl) => {
+  const handleApplyEdited = useCallback((dataUrl, meta) => {
     dispatch({ type: 'UPDATE_FORM_DATA', payload: { photoUrl: dataUrl } });
+    if (meta && meta.adjustments) setStudioAdjustments(meta.adjustments);
     setPhotoScale(1);
     setEditorOpen(false);
   }, [dispatch]);
@@ -343,6 +350,7 @@ const PhotoTesting = () => {
               <LazyPhotoStudioEditor
                 embedded
                 initialFile={originalPhotoUrl || formData.photoUrl}
+                initialAdjustments={studioAdjustments}
                 onApply={handleApplyEdited}
                 onClose={() => setEditorOpen(false)}
               />

@@ -66,7 +66,6 @@ export default function AdjustmentPanel({
   activeTab,
   setActiveTab,
   histogram,
-  onResetSection,
   isCropping,
   onToggleCrop,
   onResetCrop,
@@ -143,7 +142,7 @@ export default function AdjustmentPanel({
         {activeTab === 'levels' && (
           <>
             <FieldGroup title="Histogram" right={<span className="text-[10px] uppercase text-slate-400">{levels.channel}</span>}>
-              <Histogram histogram={histogram} channel="rgb" height={100} />
+              <Histogram histogram={histogram} channel={levels.channel} height={100} />
             </FieldGroup>
             <FieldGroup title="Channel">
               <ChannelTabs
@@ -277,8 +276,16 @@ export default function AdjustmentPanel({
             </FieldGroup>
 
             <FieldGroup title="White Balance">
-              <Slider label="Temperature" value={basic.temperature} onChange={(v) => set(['basic', 'temperature'], v)} />
-              <Slider label="Tint" value={basic.tint} onChange={(v) => set(['basic', 'tint'], v)} />
+              <Slider
+                label="Temperature"
+                value={color.whiteBalance.temperature}
+                onChange={(v) => set(['color', 'whiteBalance', 'temperature'], v)}
+              />
+              <Slider
+                label="Tint"
+                value={color.whiteBalance.tint}
+                onChange={(v) => set(['color', 'whiteBalance', 'tint'], v)}
+              />
             </FieldGroup>
 
             <FieldGroup title="Selective Color">

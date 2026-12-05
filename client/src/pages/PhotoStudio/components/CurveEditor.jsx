@@ -11,7 +11,6 @@ const SIZE = 256; // logical drawing space, matches the 0-255 channel range
  */
 export default function CurveEditor({ points, onChange, color = '#c69a32', disabled }) {
   const canvasRef = useRef(null);
-  const wrapRef = useRef(null);
   const dragRef = useRef(null);
   const [hover, setHover] = useState(null);
 
@@ -178,7 +177,7 @@ export default function CurveEditor({ points, onChange, color = '#c69a32', disab
   };
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div className="relative">
       <canvas
         ref={canvasRef}
         onPointerDown={onPointerDown}

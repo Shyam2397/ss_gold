@@ -46,7 +46,7 @@ export async function loadImageFile(input) {
     source,
     width: source.width || source.naturalWidth,
     height: source.height || source.naturalHeight,
-    name: isString ? 'edited-image' : input.name,
+    name: isString ? 'photo' : input.name,
     type: isString ? dataUrlMime(input) : input.type,
     size: isString ? 0 : input.size,
   };
@@ -100,7 +100,6 @@ function drawOriented(ctx, source, transform, ow, oh) {
  * pass a max of `null`/large for full-resolution export.
  */
 export function renderGeometry(source, transform, out, usePreviewMax) {
-  const { width: W, height: H } = imageSize(source);
   const oriented = orientedSize(source, transform);
   const c = cropRect(transform);
 
@@ -170,8 +169,11 @@ export const extFor = (mime) =>
  * normal browser download when running in a plain browser/dev context.
  */
 export async function saveBlob(blob, filename) {
-  const api = typeof window !== 'undefined' ? window.electronAPI : null;
-  if (api && typeof api.saveImage === 'function') {
+  // The main window exposes the bridge as `window.electron` (the `electronAPI`
+  // alias only exists inside the splash window), so check both for safety.
+  const bridge = typeof window !== 'undefined' ? window.electron || window.electronAPI : null;
+  const api = bridge && typeof bridge.saveImage === 'function' ? bridge : null;
+  if (api) {
     const buffer = await blob.arrayBuffer();
     const ext = filename.split('.').pop();
     const result = await api.saveImage({

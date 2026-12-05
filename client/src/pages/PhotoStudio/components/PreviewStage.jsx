@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '../../../lib/utils';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -52,15 +52,20 @@ export default function PreviewStage({
     setFit({ w: canvas.width * scale, h: canvas.height * scale });
   }, [stage, renderVersion, hasImage, canvasRef]);
 
-  const onWheel = useCallback(
-    (event) => {
+  // React attaches wheel listeners as passive, so `preventDefault` in onWheel
+  // is ignored. Register a native non-passive listener to stop page scroll.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return undefined;
+    const handleWheel = (event) => {
       event.preventDefault();
       const next = clampZoom(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1));
       setZoom(next);
       if (next <= 1) setPan({ x: 0, y: 0 });
-    },
-    [zoom, setZoom, setPan]
-  );
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [zoom, setZoom, setPan]);
 
   const onPointerDown = (event) => {
     if (isCropping || !fit.w) return;
@@ -92,7 +97,6 @@ export default function PreviewStage({
         'relative flex-1 overflow-hidden ps-checker min-h-0',
         ready && !isCropping && (zoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-default')
       )}
-      onWheel={onWheel}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -140,19 +144,21 @@ const HANDLE_STYLE = {
 };
 
 function CropOverlay({ rect, onChange }) {
-  const boxRef = useRef(null);
+  const overlayRef = useRef(null);
   const dragRef = useRef(null);
   const r = rect || { x: 0.08, y: 0.08, width: 0.84, height: 0.84 };
 
   const start = (event, mode) => {
     event.stopPropagation();
     event.preventDefault();
+    // Fractional deltas must be measured against the whole image, not the
+    // (usually smaller) crop box, or dragging is scaled by the crop size.
     dragRef.current = {
       mode,
       startX: event.clientX,
       startY: event.clientY,
       rect: { ...r },
-      bounds: boxRef.current.getBoundingClientRect(),
+      bounds: overlayRef.current.getBoundingClientRect(),
     };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
@@ -166,10 +172,12 @@ function CropOverlay({ rect, onChange }) {
     const min = 0.05;
 
     if (d.mode === 'move') {
-      x = clamp01(d.rect.x + dw);
-      y = clamp01(d.rect.y + dh);
-      width = Math.min(d.rect.width, 1 - x);
-      height = Math.min(d.rect.height, 1 - y);
+      // Clamp the position (not the size) so the box keeps its dimensions
+      // instead of collapsing when dragged against an edge.
+      x = clamp01(Math.min(d.rect.x + dw, 1 - d.rect.width));
+      y = clamp01(Math.min(d.rect.y + dh, 1 - d.rect.height));
+      width = d.rect.width;
+      height = d.rect.height;
     } else {
       if (d.mode.includes('w')) {
         const nx = clamp01(d.rect.x + dw);
@@ -202,15 +210,18 @@ function CropOverlay({ rect, onChange }) {
 
   return (
     <div
+      ref={overlayRef}
       className="absolute inset-0 select-none"
       onPointerMove={move}
       onPointerUp={end}
       onPointerLeave={end}
     >
-      {/* darkened outside */}
-      <div className="absolute inset-0 bg-black/50" />
+      {/*
+        The huge spread shadow dims everything outside the crop box while leaving
+        the selected area at full brightness. A separate full-frame overlay here
+        would also darken the crop interior, so it is intentionally omitted.
+      */}
       <div
-        ref={boxRef}
         className="absolute cursor-move border border-[#FFD700] shadow-[0_0_0_9999px_rgba(15,23,42,0.55)]"
         style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.width * 100}%`, height: `${r.height * 100}%` }}
         onPointerDown={(event) => start(event, 'move')}
