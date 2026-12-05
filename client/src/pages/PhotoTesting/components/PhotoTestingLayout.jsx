@@ -78,7 +78,7 @@ const PhotoTestingLayout = ({
           </div>
           <button
             onClick={onPrint}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors"
+            className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-yellow-500 text-white px-4 py-1.5 rounded-xl text-sm font-medium transition-colors hover:from-amber-700 hover:to-yellow-600 transition-all"
             title="Print Report"
           >
             <Printer className="w-5 h-5" />

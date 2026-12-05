@@ -200,9 +200,17 @@ const PhotoTesting = () => {
   }, [progressiveLoading.loadingState.progress]);
 
   const handleSearchAndRefocus = useCallback(async () => {
-    await handleTokenSearch(tokenNo);
+    const query = String(tokenNo ?? '').trim();
+    if (!query) {
+      focusTokenInput();
+      return;
+    }
+    await handleTokenSearch(query);
+    // Clear the input for the next token; the card keeps the loaded record
+    // (it renders from formData.tokenNo, not this input state).
+    dispatch({ type: 'SET_TOKEN_NO', payload: '' });
     focusTokenInput();
-  }, [handleTokenSearch, tokenNo, focusTokenInput]);
+  }, [handleTokenSearch, tokenNo, focusTokenInput, dispatch]);
 
   // Enter in the token box runs the Add action.
   const handleKeyDown = (e) => {
