@@ -55,6 +55,9 @@ app.whenReady().then(async () => {
     // Wait for both server and state to be ready
     const [_, recoveredState] = await Promise.all([serverPromise, statePromise]);
 
+    // Ensure server readiness is marked before creating window
+    state.serverReady = true;
+
     // Create main window with recovered state
     try {
       await createWindow(recoveredState);

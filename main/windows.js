@@ -14,7 +14,7 @@ const {
 } = require('./infrastructure');
 
 function revealApplication() {
-  if (state.splashRevealed || !state.mainWindowReady || !state.splashBrandingReady || !state.contentReady) return;
+  if (state.splashRevealed || !state.mainWindowReady || !state.splashBrandingReady || !state.contentReady || !state.serverReady) return;
   if (!state.mainWindow || state.mainWindow.isDestroyed()) return;
 
   state.splashRevealed = true;
@@ -81,10 +81,11 @@ function scheduleSplashRevealTimeout() {
   if (state.splashRevealTimer) return;
   state.splashRevealTimer = setTimeout(() => {
     state.splashRevealTimer = null;
-    state.splashBrandingReady = true;
-    state.contentReady = true;
+    if (!state.splashBrandingReady) state.splashBrandingReady = true;
+    if (!state.contentReady) state.contentReady = true;
+    if (!state.serverReady) state.serverReady = true;
     revealApplication();
-  }, 5000);
+  }, 8000);
 }
 
 function createSplashWindow() {

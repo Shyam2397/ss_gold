@@ -10,6 +10,7 @@ const state = {
   mainWindowReady: false,
   splashBrandingReady: false,
   contentReady: false,
+  serverReady: false,
   splashRevealed: false,
   splashRevealTimer: null,
   printerSettings: null,

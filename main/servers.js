@@ -163,6 +163,7 @@ async function startServers() {
       log.info('Production server is ready.');
     }
 
+    state.serverReady = true;
     const startupTime = metrics.endMeasure('servers-startup');
     log.info(`Servers started in ${startupTime}ms`);
   } catch (error) {
