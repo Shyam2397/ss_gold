@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Printer, ImagePlus, RefreshCw, Trash2, ZoomIn, ZoomOut, SlidersHorizontal } from 'lucide-react';
+import { Camera, Printer, ImagePlus, RefreshCw, Trash2, ZoomIn, ZoomOut, SlidersHorizontal, CreditCard } from 'lucide-react';
 import PhotoArrows from './PhotoArrows';
 
 // The card is authored at exactly 6in x 4in (96 CSS px per inch) so it matches
@@ -18,6 +18,7 @@ const PhotoTestingLayout = ({
   tokenInputRef,
   formData,
   onPrint,
+  onOpenPvcTemplate,
   onPhotoChange,
   photoScale = 1,
   onZoomIn,
@@ -76,14 +77,25 @@ const PhotoTestingLayout = ({
               Photo Testing
             </h2>
           </div>
-          <button
-            onClick={onPrint}
-            className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-yellow-500 text-white px-4 py-1.5 rounded-xl text-sm font-medium transition-colors hover:from-amber-700 hover:to-yellow-600 transition-all"
-            title="Print Report"
-          >
-            <Printer className="w-5 h-5" />
-            <span>Print</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onOpenPvcTemplate}
+              className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-900 transition-colors hover:bg-amber-100 sm:px-4"
+              title="Open PVC Card Template (86×54 mm)"
+            >
+              <CreditCard className="h-5 w-5" />
+              <span className="hidden sm:inline">PVC Card Template</span>
+              <span className="sm:hidden">PVC</span>
+            </button>
+            <button
+              onClick={onPrint}
+              className="flex items-center gap-2 bg-gradient-to-r from-amber-600 to-yellow-500 text-white px-4 py-1.5 rounded-xl text-sm font-medium transition-colors hover:from-amber-700 hover:to-yellow-600 transition-all"
+              title="Print Report"
+            >
+              <Printer className="w-5 h-5" />
+              <span>Print</span>
+            </button>
+          </div>
         </div>
 
         {TokenSearchForm && (

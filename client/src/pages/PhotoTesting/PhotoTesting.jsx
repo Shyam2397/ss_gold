@@ -2,15 +2,16 @@ import { useCallback, useEffect, useRef, useState, Suspense, lazy } from 'react'
 import { usePhotoTestingState } from './hooks/usePhotoTestingState';
 import { useTokenSearch } from './hooks/useTokenSearch';
 import { useProgressiveLoading } from './hooks/useComponentLoader';
-import { 
-  createLazyComponent, 
-  componentDefinitions, 
-  analyzeBundleSize, 
+import {
+  createLazyComponent,
+  componentDefinitions,
+  analyzeBundleSize,
   preloadCriticalComponents,
-  loadUtility 
+  loadUtility
 } from './utils/componentLoader';
 import { withEnhancedLazyLoading } from './components/LazyLoadWrapper';
 import { createDefaultArrows } from './components/PhotoArrows';
+import PVCCardDialog from './components/PVC/PVCCardDialog';
 
 // Reuse the Photo Studio editor (lazily) so its worker/engine chunks only load
 // when the user actually opens the editor.
@@ -109,6 +110,7 @@ const PhotoTesting = () => {
   const { tokenNo, formData } = state;
   const [photoScale, setPhotoScale] = useState(1);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [pvcOpen, setPvcOpen] = useState(false);
   const [arrows, setArrows] = useState([]);
   // Original upload kept as the base so Studio re-edits stay non-destructive,
   // plus the adjustment tree from the last Apply so sliders are restored on
@@ -327,6 +329,7 @@ const PhotoTesting = () => {
           onPhotoChange={handlePhotoChange}
           photoScale={photoScale}
           onZoomIn={handleZoomIn}
+          onOpenPvcTemplate={() => setPvcOpen(true)}
           onZoomOut={handleZoomOut}
           onEditImage={handleOpenEditor}
           arrows={arrows}
@@ -345,31 +348,37 @@ const PhotoTesting = () => {
         {/* Photo Studio editor overlay */}
         {editorOpen && formData.photoUrl && (
           <div className="fixed inset-0 z-[100] flex flex-col bg-black/60 sm:p-4">
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-white shadow-2xl sm:rounded-xl">
-            <Suspense fallback={<LoadingFallback progress={0} />}>
-              <LazyPhotoStudioEditor
-                embedded
-                initialFile={originalPhotoUrl || formData.photoUrl}
-                initialAdjustments={studioAdjustments}
-                onApply={handleApplyEdited}
-                onClose={() => setEditorOpen(false)}
-              />
-            </Suspense>
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-white shadow-2xl sm:rounded-xl">
+              <Suspense fallback={<LoadingFallback progress={0} />}>
+                <LazyPhotoStudioEditor
+                  embedded
+                  initialFile={originalPhotoUrl || formData.photoUrl}
+                  initialAdjustments={studioAdjustments}
+                  onApply={handleApplyEdited}
+                  onClose={() => setEditorOpen(false)}
+                />
+              </Suspense>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
+      <PVCCardDialog
+        open={pvcOpen}
+        photoUrl={formData.photoUrl}
+        formData={formData}
+        onClose={() => setPvcOpen(false)}
+      />
 
-      {/* Development insights */}
-      {process.env.NODE_ENV === 'development' && (
-        <div className="fixed bottom-4 right-4 bg-gray-900 text-white p-2 rounded text-xs">
-          <div>Loading: {progressiveLoading.loadingState.progress}%</div>
-          <div>Loaded: {progressiveLoading.loadingState.loaded.size}/{Object.keys(componentDefinitions).length}</div>
-          {progressiveLoading.hasErrors && (
-            <div className="text-red-400">Errors: {progressiveLoading.loadingState.failed.size}</div>
-          )}
-        </div>
-      )}
+        {/* Development insights */}
+        {process.env.NODE_ENV === 'development' && (
+          <div className="fixed bottom-4 right-4 bg-gray-900 text-white p-2 rounded text-xs">
+            <div>Loading: {progressiveLoading.loadingState.progress}%</div>
+            <div>Loaded: {progressiveLoading.loadingState.loaded.size}/{Object.keys(componentDefinitions).length}</div>
+            {progressiveLoading.hasErrors && (
+              <div className="text-red-400">Errors: {progressiveLoading.loadingState.failed.size}</div>
+            )}
+          </div>
+        )}
       </div>
     </Suspense>
   );
