@@ -1,14 +1,8 @@
 import logoUrl from '../../../../assets/logo.png';
+import { PVC_W, PVC_H, PVC_HEADER, PVC_LEFT, PVC_PHOTO, pctToPx } from './pvcLayout';
+import { formatDate, formatWeight, getXrfText } from './pvcFormat';
 
-export const PVC_W = 1016;
-export const PVC_H = 638;
-export const PVC_ASPECT = 86 / 54;
-
-// Reference-based helpers (percent of card)
-const px = (pctW, pctH) => ({
-  x: (pctW / 100) * PVC_W,
-  y: (pctH / 100) * PVC_H,
-});
+export { PVC_W, PVC_H, PVC_ASPECT } from './pvcLayout';
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -20,7 +14,7 @@ function loadImage(src) {
   });
 }
 
-const fitText = (ctx, text, maxWidth, baseSize, minSize = 18, fontWeight = '700', fontFamily = 'Arial') => {
+const fitText = (ctx, text, maxWidth, baseSize, minSize = 18, fontWeight = '700', fontFamily = 'Poppins') => {
   let size = baseSize;
   const str = String(text ?? '');
   while (size > minSize) {
@@ -32,113 +26,102 @@ const fitText = (ctx, text, maxWidth, baseSize, minSize = 18, fontWeight = '700'
   return minSize;
 };
 
-/**
- * Render full PVC card (matches reference layout) to JPEG blob at 1016x638.
- */
-export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform) {
-  const fd = formData || {};
-  const canvas = document.createElement('canvas');
-  canvas.width = PVC_W;
-  canvas.height = PVC_H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Could not create canvas context');
-
-  // Background
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, PVC_W, PVC_H);
-
-  // Top-left origin for all text so percent positions are the block's top edge
-  ctx.textBaseline = 'top';
-
-  // Logo
-  let logoImg = null;
-  try {
-    logoImg = await loadImage(logoUrl);
-  } catch {
-    logoImg = null;
-  }
-
-  // Header positions (percent)
-  const logoX = px(3, 3).x;
-  const logoY = px(3, 3).y;
-  const logoW = PVC_W * 0.14;
-  const logoH = PVC_H * 0.17;
+// ── HEADER (logo · company · subtitle · address) ──────────────────────────
+function renderHeader(ctx, logoImg) {
+  const L = PVC_HEADER;
 
   if (logoImg) {
-    // preserve aspect
+    const logo = pctToPx(L.logo.left, L.logo.top);
+    const logoW = (L.logo.width / 100) * PVC_W;
+    const logoH = (L.logo.height / 100) * PVC_H;
     const lr = logoImg.width / logoImg.height || 1;
     let dw = logoW;
     let dh = logoH;
     if (dw / dh > lr) dw = dh * lr;
     else dh = dw / lr;
-    ctx.drawImage(logoImg, logoX, logoY, dw, dh);
+    ctx.drawImage(logoImg, logo.x, logo.y, dw, dh);
   }
 
-  // SS GOLD
-  ctx.fillStyle = '#D6A406'; // gold-like
-  ctx.font = '700 52px Arial, sans-serif';
-  ctx.fillText('SS GOLD', px(17, 5).x, px(17, 5).y);
+  // Company name uses the same horizontal gold gradient as the Photo Testing header.
+  const companyPos = pctToPx(L.company.left, L.company.top);
+  ctx.font = `700 ${L.company.size}px Poppins, sans-serif`;
+  const companyW = ctx.measureText(L.company.text).width;
+  const companyGradient = ctx.createLinearGradient(companyPos.x, 0, companyPos.x + companyW, 0);
+  companyGradient.addColorStop(0, L.company.gradient[0]);
+  companyGradient.addColorStop(0.5, L.company.gradient[1]);
+  companyGradient.addColorStop(1, L.company.gradient[2]);
+  ctx.fillStyle = companyGradient;
+  ctx.fillText(L.company.text, companyPos.x, companyPos.y);
 
-  // Computer X-ray Testing
-  ctx.fillStyle = '#D60000';
-  ctx.font = '700 32px Arial, sans-serif';
-  ctx.fillText('Computer X-ray Testing', px(51, 10).x, px(51, 10).y);
+  ctx.fillStyle = L.subtitle.color;
+  ctx.font = `700 ${L.subtitle.size}px Poppins, sans-serif`;
+  ctx.fillText(L.subtitle.text, pctToPx(L.subtitle.left, L.subtitle.top).x, pctToPx(L.subtitle.left, L.subtitle.top).y);
 
-  // Address
-  ctx.fillStyle = '#159B32';
-  ctx.font = '700 36px Arial, sans-serif';
-  ctx.fillText('59, Main Bazaar, Nilakottai - 624 208', px(17, 17).x, px(17, 17).y);
+  ctx.fillStyle = L.address.color;
+  ctx.font = `700 ${L.address.size}px Poppins, sans-serif`;
+  ctx.fillText(L.address.text, pctToPx(L.address.left, L.address.top).x, pctToPx(L.address.left, L.address.top).y);
+}
 
-  // Left details: 47% width, start X 3%, Y 26%
-  const leftStartX = px(3, 26).x;
-  const labelX = px(3, 26).x;
-  const colonX = px(18, 26).x;
-  const valueX = px(19.5, 26).x;
-  const rowH = PVC_H * 0.083;
-  let rowY = px(3, 26).y;
+// ── LEFT (data rows) ──────────────────────────────────────────────────────
+function renderLeftDetails(ctx, formData) {
+  const fd = formData || {};
+  const L = PVC_LEFT;
+
+  const labelX = pctToPx(L.labelX, L.top).x;
+  const colonX = pctToPx(L.colonX, L.top).x;
+  const valueX = pctToPx(L.valueX, L.top).x;
+  const blockLeftX = pctToPx(L.left, L.top).x;
+  const blockW = (L.width / 100) * PVC_W;
+  const valueMaxW = blockW - (valueX - blockLeftX) - 8;
+  const rowH = (PVC_H * L.rowHeightPct) / 100;
+  let rowY = pctToPx(L.left, L.top).y;
 
   const rows = [
-    { label: 'T.No', value: fd.tokenNo || fd.token_no || 'N/A', color: '#476AD2', size: 33 },
-    { label: 'Date', value: formatDate(fd.date), color: '#476AD2', size: 33 },
-    { label: 'Name', value: fd.name || 'N/A', color: '#476AD2', size: 33 },
-    { label: 'Product', value: fd.sample || fd.product || 'N/A', color: '#476AD2', size: 33 },
-    { label: 'Weight', value: formatWeight(fd.weight), color: '#476AD2', size: 33 },
-    { label: 'GOLD', value: fd.goldFineness || fd.gold_fineness || '0.00', color: '#FFD800', size: 38 },
-    { label: 'Karat', value: fd.karat || '0.00', color: '#D60000', size: 36 },
-    { label: 'Remark', value: fd.remarks || fd.remark || '-', color: '#D60000', size: 36 },
+    { label: 'T.No', value: fd.tokenNo || fd.token_no || 'N/A', size: L.sizes.default, color: L.colors.value },
+    { label: 'Date', value: formatDate(fd.date), size: L.sizes.default, color: L.colors.value },
+    { label: 'Name', value: fd.name || 'N/A', size: L.sizes.default, color: L.colors.value },
+    { label: 'Product', value: fd.sample || fd.product || 'N/A', size: L.sizes.default, color: L.colors.value },
+    { label: 'Weight', value: formatWeight(fd.weight), size: L.sizes.default, color: L.colors.value },
+    { label: 'GOLD', value: fd.goldFineness || fd.gold_fineness || '0.00', size: L.sizes.gold, color: L.colors.gold },
+    { label: 'Karat', value: fd.karat || '0.00', size: L.sizes.karat, color: L.colors.karat },
+    { label: 'Remark', value: fd.remarks || fd.remark || '-', size: L.sizes.remark, color: L.colors.remark },
   ];
 
-  const valueMaxW = PVC_W * 0.47 - (valueX - leftStartX) - 8;
-
   rows.forEach((r) => {
-    // label
-    ctx.fillStyle = '#476AD2';
-    ctx.font = '700 33px Arial, sans-serif';
+    const isGold = r.label === 'GOLD';
+    const labelColor = isGold ? L.colors.gold : L.colors.label;
+    const labelSize = isGold ? L.sizes.gold : L.sizes.default;
+
+    ctx.fillStyle = labelColor;
+    ctx.font = `700 ${labelSize}px Poppins, sans-serif`;
     ctx.fillText(r.label, labelX, rowY);
-    // colon
     ctx.fillText(':', colonX, rowY);
-    // value
-    const size = fitText(ctx, r.value, valueMaxW, r.size, 18, '700', 'Arial');
+
+    const size = fitText(ctx, r.value, valueMaxW, r.size, 18, '700', 'Poppins');
     ctx.fillStyle = r.color;
-    ctx.font = `700 ${size}px Arial, sans-serif`;
+    ctx.font = `700 ${size}px Poppins, sans-serif`;
     ctx.fillText(String(r.value), valueX, rowY);
     rowY += rowH;
   });
+}
 
-  // Right side photo: X 52.5%, Y 24%, max 42% x 65%
-  const photoX = px(52.5, 24).x;
-  const photoY = px(52.5, 24).y;
-  const photoMaxW = PVC_W * 0.42;
-  const photoMaxH = PVC_H * 0.65;
+// ── PHOTO (right area + XRF caption) ──────────────────────────────────────
+async function renderPhoto(ctx, formData, photoDataUrl, photoTransform) {
+  const P = PVC_PHOTO;
+  const origin = pctToPx(P.left, P.top);
+  const photoX = origin.x;
+  const photoY = origin.y;
+  const photoMaxW = (P.width / 100) * PVC_W;
+  const photoMaxH = (P.height / 100) * PVC_H;
 
   if (photoDataUrl) {
     try {
       const img = await loadImage(photoDataUrl);
       const { userScale = 1, panX = 0, panY = 0 } = photoTransform || {};
-      // contain within photoMaxW x photoMaxH
       const ir = img.width / img.height;
       const pr = photoMaxW / photoMaxH;
-      let baseW, baseH;
+      let baseW;
+      let baseH;
       if (ir > pr) {
         baseW = photoMaxW;
         baseH = photoMaxW / ir;
@@ -148,7 +131,6 @@ export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform
       }
       const drawW = baseW * userScale;
       const drawH = baseH * userScale;
-      // center in the photo box area
       const boxCenterX = photoX + photoMaxW / 2;
       const boxCenterY = photoY + photoMaxH / 2;
       const dx = boxCenterX - drawW / 2 + (panX || 0);
@@ -163,17 +145,54 @@ export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform
       ctx.drawImage(img, dx, dy, drawW, drawH);
       ctx.restore();
     } catch {
-      // ignore
+      // ignore unreadable photo
     }
   }
 
-  // XRF Accuracy text under the photo, right aligned
-  const xrfText = `XRF Accuracy +/-${fd.xrfAccuracy || fd.xrf_accuracy || '0.25'}%`;
-  ctx.fillStyle = '#D60000';
-  ctx.font = '700 31px Arial, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(xrfText, photoX + photoMaxW, photoY + photoMaxH + 8);
+  ctx.fillStyle = P.xrfColor;
+  ctx.font = `700 ${P.xrfSize}px Poppins, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText(getXrfText(formData), photoX + photoMaxW / 2, photoY + photoMaxH + P.xrfGap);
   ctx.textAlign = 'left';
+}
+
+/**
+ * Render full PVC card (matches reference layout) to JPEG blob at 1016x638.
+ */
+export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform) {
+  const canvas = document.createElement('canvas');
+  canvas.width = PVC_W;
+  canvas.height = PVC_H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not create canvas context');
+
+  // Make sure Poppins is ready before measuring/drawing text on the canvas.
+  if (typeof document !== 'undefined' && document.fonts) {
+    try {
+      await Promise.all([
+        document.fonts.load('700 52px Poppins'),
+        document.fonts.load('700 33px Poppins'),
+        document.fonts.ready,
+      ]);
+    } catch {
+      // fall through with the fallback font
+    }
+  }
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, PVC_W, PVC_H);
+  ctx.textBaseline = 'top';
+
+  let logoImg = null;
+  try {
+    logoImg = await loadImage(logoUrl);
+  } catch {
+    logoImg = null;
+  }
+
+  renderHeader(ctx, logoImg);
+  renderLeftDetails(ctx, formData);
+  await renderPhoto(ctx, formData, photoDataUrl, photoTransform);
 
   return new Promise((resolve, reject) => {
     canvas.toBlob(
@@ -182,23 +201,4 @@ export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform
       0.95
     );
   });
-}
-
-function formatDate(dateString) {
-  if (!dateString) return 'N/A';
-  try {
-    return new Date(dateString).toLocaleDateString('en-GB', {
-      day: '2-digit',
-      month: '2-digit',
-      year: '2-digit',
-    }).replace(/\//g, '-');
-  } catch {
-    return 'N/A';
-  }
-}
-
-function formatWeight(value) {
-  if (value == null || value === '') return '-';
-  const num = parseFloat(value);
-  return Number.isNaN(num) ? '-' : num.toFixed(3);
 }
