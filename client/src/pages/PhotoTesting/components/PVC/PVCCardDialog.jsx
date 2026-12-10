@@ -78,12 +78,15 @@ export default function PVCCardDialog({ open, photoUrl, formData, onClose }) {
         panX: exportPanX,
         panY: exportPanY,
       });
+      const tokenNo = String(formData?.tokenNo || formData?.token_no || '').trim();
+      const safeToken = tokenNo.replace(/[\\/:*?"<>|]/g, '-');
+      const fileName = safeToken ? `pvc-${safeToken}.jpg` : 'pvc-card-86x54.jpg';
       const bridge = typeof window !== 'undefined' ? window.electron || window.electronAPI : null;
       if (bridge && typeof bridge.saveImage === 'function') {
         const buffer = await blob.arrayBuffer();
         const res = await bridge.saveImage({
           buffer,
-          defaultPath: 'pvc-card-86x54.jpg',
+          defaultPath: fileName,
           filters: [{ name: 'JPEG Image', extensions: ['jpg', 'jpeg'] }],
         });
         if (res && !res.success && !res.canceled) setError(res.error || 'Export failed.');
@@ -91,7 +94,7 @@ export default function PVCCardDialog({ open, photoUrl, formData, onClose }) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'pvc-card-86x54.jpg';
+        a.download = fileName;
         document.body.appendChild(a);
         a.click();
         a.remove();

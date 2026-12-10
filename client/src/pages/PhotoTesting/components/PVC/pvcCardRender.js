@@ -4,6 +4,10 @@ import { formatDate, formatWeight, getXrfText } from './pvcFormat';
 
 export { PVC_W, PVC_H, PVC_ASPECT } from './pvcLayout';
 
+// Export resolution + JPEG quality. Scale 2 → 2032×1276 px (≈600 DPI at 86×54 mm).
+const EXPORT_SCALE = 2;
+const EXPORT_QUALITY = 1;
+
 function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -13,18 +17,6 @@ function loadImage(src) {
     img.src = src;
   });
 }
-
-const fitText = (ctx, text, maxWidth, baseSize, minSize = 18, fontWeight = '700', fontFamily = 'Poppins') => {
-  let size = baseSize;
-  const str = String(text ?? '');
-  while (size > minSize) {
-    ctx.font = `${fontWeight} ${size}px ${fontFamily}, sans-serif`;
-    if (ctx.measureText(str).width <= maxWidth) return size;
-    size -= 1;
-  }
-  ctx.font = `${fontWeight} ${minSize}px ${fontFamily}, sans-serif`;
-  return minSize;
-};
 
 // ── HEADER (logo · company · subtitle · address) ──────────────────────────
 function renderHeader(ctx, logoImg) {
@@ -70,9 +62,6 @@ function renderLeftDetails(ctx, formData) {
   const labelX = pctToPx(L.labelX, L.top).x;
   const colonX = pctToPx(L.colonX, L.top).x;
   const valueX = pctToPx(L.valueX, L.top).x;
-  const blockLeftX = pctToPx(L.left, L.top).x;
-  const blockW = (L.width / 100) * PVC_W;
-  const valueMaxW = blockW - (valueX - blockLeftX) - 8;
   const rowH = (PVC_H * L.rowHeightPct) / 100;
   let rowY = pctToPx(L.left, L.top).y;
 
@@ -89,17 +78,18 @@ function renderLeftDetails(ctx, formData) {
 
   rows.forEach((r) => {
     const isGold = r.label === 'GOLD';
-    const labelColor = isGold ? L.colors.gold : L.colors.label;
+    const isRed = r.label === 'Karat' || r.label === 'Remark';
+    const labelColor = isGold ? L.colors.gold : isRed ? r.color : L.colors.label;
     const labelSize = isGold ? L.sizes.gold : L.sizes.default;
+    const weight = isGold ? L.weights.gold : L.weights.default;
 
     ctx.fillStyle = labelColor;
-    ctx.font = `700 ${labelSize}px Poppins, sans-serif`;
+    ctx.font = `${weight} ${labelSize}px Poppins, sans-serif`;
     ctx.fillText(r.label, labelX, rowY);
     ctx.fillText(':', colonX, rowY);
 
-    const size = fitText(ctx, r.value, valueMaxW, r.size, 18, '700', 'Poppins');
     ctx.fillStyle = r.color;
-    ctx.font = `700 ${size}px Poppins, sans-serif`;
+    ctx.font = `${weight} ${r.size}px Poppins, sans-serif`;
     ctx.fillText(String(r.value), valueX, rowY);
     rowY += rowH;
   });
@@ -157,21 +147,32 @@ async function renderPhoto(ctx, formData, photoDataUrl, photoTransform) {
 }
 
 /**
- * Render full PVC card (matches reference layout) to JPEG blob at 1016x638.
+ * Render full PVC card (matches reference layout) to JPEG blob.
+ * Logical layout is 1016×638; exported at EXPORT_SCALE for print quality.
  */
 export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform) {
   const canvas = document.createElement('canvas');
-  canvas.width = PVC_W;
-  canvas.height = PVC_H;
+  canvas.width = PVC_W * EXPORT_SCALE;
+  canvas.height = PVC_H * EXPORT_SCALE;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not create canvas context');
+  ctx.scale(EXPORT_SCALE, EXPORT_SCALE);
 
   // Make sure Poppins is ready before measuring/drawing text on the canvas.
   if (typeof document !== 'undefined' && document.fonts) {
     try {
       await Promise.all([
+        document.fonts.load('700 80px Poppins'),
+        document.fonts.load('700 76px Poppins'),
         document.fonts.load('700 52px Poppins'),
+        document.fonts.load('700 46px Poppins'),
+        document.fonts.load('700 38px Poppins'),
+        document.fonts.load('700 36px Poppins'),
         document.fonts.load('700 33px Poppins'),
+        document.fonts.load('500 33px Poppins'),
+        document.fonts.load('700 29px Poppins'),
+        document.fonts.load('700 26px Poppins'),
+        document.fonts.load('700 21px Poppins'),
         document.fonts.ready,
       ]);
     } catch {
@@ -198,7 +199,7 @@ export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform
     canvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error('Failed to export JPEG'))),
       'image/jpeg',
-      0.95
+      EXPORT_QUALITY
     );
   });
 }

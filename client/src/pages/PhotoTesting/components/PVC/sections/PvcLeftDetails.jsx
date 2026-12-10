@@ -25,13 +25,15 @@ export default function PvcLeftDetails({ formData, scale }) {
     <div className="absolute" style={{ left: `${L.left}%`, top: `${L.top}%`, width: `${L.width}%` }}>
       {rows.map((r) => {
         const isGold = r.label === 'GOLD';
-        const labelColor = isGold ? L.colors.gold : L.colors.label;
+        const isRed = r.label === 'Karat' || r.label === 'Remark';
+        const labelColor = isGold ? L.colors.gold : isRed ? r.color : L.colors.label;
         const labelSize = isGold ? L.sizes.gold : L.sizes.default;
+        const weight = isGold ? L.weights.gold : L.weights.default;
         return (
-          <div key={r.label} className="flex items-start font-bold" style={{ height: `${rowH}px`, lineHeight: 1 }}>
+          <div key={r.label} className="flex items-start" style={{ height: `${rowH}px`, lineHeight: 1, fontWeight: weight }}>
             <span style={{ width: `${labelW}%`, flexShrink: 0, color: labelColor, fontSize: fsz(labelSize) }}>{r.label}</span>
             <span style={{ width: `${colonW}%`, flexShrink: 0, color: labelColor, fontSize: fsz(labelSize) }}>:</span>
-            <span className="truncate" style={{ flex: 1, color: r.color, fontSize: fsz(r.size) }}>
+            <span style={{ flex: 1, color: r.color, fontSize: fsz(r.size), whiteSpace: 'nowrap' }}>
               {r.value}
             </span>
           </div>

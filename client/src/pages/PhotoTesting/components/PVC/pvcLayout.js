@@ -11,14 +11,14 @@ export const PVC_FONT = "'Poppins', sans-serif";
 
 export const PVC_COLORS = {
   company: '#D6A406',
-  subtitle: '#D60000',
-  address: '#159B32',
+  subtitle: '#FF0000',
+  address: '#32CD32',
   label: '#476AD2',
   value: '#476AD2',
   goldValue: '#FFD800',
-  karatValue: '#D60000',
-  remarkValue: '#D60000',
-  xrf: '#D60000',
+  karatValue: '#FF0000',
+  remarkValue: '#FF0000',
+  xrf: '#FF0000',
 };
 
 export const pctToPx = (pctW, pctH = 0) => ({
@@ -30,29 +30,30 @@ export const pctToPx = (pctW, pctH = 0) => ({
 export const PVC_HEADER = {
   logo: { left: 0, top: 1, width: 18 , height: 22 },
   company: {
-    left: 18,
+    left: 17,
     top: 4,
-    size: 76,
+    size: 80,
     color: PVC_COLORS.company,
     gradient: ['#D6A406', '#FFD700', '#D6A406'],
     text: 'SS GOLD',
   },
-  subtitle: { left: 51, top: 8, size: 36, color: PVC_COLORS.subtitle, text: 'Computer X-ray Testing' },
-  address: { left: 18, top: 15, size: 26, color: PVC_COLORS.address, text: '59, Main Bazaar, Nilakottai - 624 208' },
-};
+  subtitle: { left: 51, top: 8, size: 38, color: PVC_COLORS.subtitle, text: 'Computer X-ray Testing' },
+  address: { left: 17, top: 15, size: 29, color: PVC_COLORS.address, text: '59, Main Bazaar, Nilakottai - 624 208' },
+};  
 
 // ── LEFT (data rows) ──────────────────────────────────────────────────────
 // labelX / colonX / valueX are absolute card percentages, so columns line up
 // in both the preview and the exported canvas.
 export const PVC_LEFT = {
   left: 2,
-  top: 23,
+  top: 25,
   width: 48,
   labelX: 2,
-  colonX: 17,
-  valueX: 20,
-  rowHeightPct: 10,
+  colonX: 15.2,
+  valueX: 17,
+  rowHeightPct: 9.5,
   sizes: { default: 33, gold: 46, karat: 33, remark: 33 },
+  weights: { default: 500, gold: 700 },
   colors: {
     label: PVC_COLORS.label,
     value: PVC_COLORS.value,
