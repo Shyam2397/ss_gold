@@ -1,5 +1,6 @@
 import logo from '../../../assets/logo.png';
 import { ARROW_W, ARROW_H, ARROW_VIEWBOX, ARROW_COLOR, ARROW_PATH } from './arrowGeometry';
+import { magnifierToDataURL, mapArrowsToImage } from '../components/JewelleryMagnifier/magnifierRender';
 
 export const printPhotoData = (formData) => {
   const printWindow = window.open('', '_blank', 'width=900,height=700,left=100,top=100');
@@ -12,6 +13,39 @@ export const printPhotoData = (formData) => {
   // Red pointer arrows overlaid on the sample photo (positions are fractions
   // of the photo area, matching the on-screen preview).
   const arrowList = Array.isArray(formData.arrows) ? formData.arrows : [];
+
+  // Build the circular magnifier from the already-loaded image element. The
+  // selection is normalized to the photo, so no DB/template change is needed and
+  // the uploaded file is never mutated. The photo itself stays untouched (no
+  // spot mark); the loupe is overlaid on top of it. Any existing arrows inside
+  // the selected area are re-drawn inside the loupe with the same transform.
+  const spot = formData.spot;
+  let magnifierSrc = null;
+  if (formData.photoUrl && spot && spot.selection && spot.image && spot.natural) {
+    try {
+      const imageArrows = mapArrowsToImage({
+        arrows: arrowList,
+        areaW: spot.previewArea?.w || 0,
+        areaH: spot.previewArea?.h || 0,
+        natural: spot.natural,
+        previewScale: spot.previewScale,
+      });
+      magnifierSrc = magnifierToDataURL({
+        image: spot.image,
+        natural: spot.natural,
+        selection: spot.selection,
+        zoom: spot.zoom,
+        previewScale: spot.previewScale,
+        displaySize: spot.magnifierSize || 160,
+        drawSize: 600,
+        arrows: imageArrows,
+      });
+    } catch (error) {
+      console.error('Error building magnifier print data:', error);
+      magnifierSrc = null;
+    }
+  }
+  const hasSpot = Boolean(magnifierSrc);
   const arrowsHtml = formData.photoUrl
     ? arrowList
         .map(
@@ -230,6 +264,7 @@ export const printPhotoData = (formData) => {
             font-weight: bold;
           }
           .right-wrapper {
+            position: relative;
             width: 50%;
             height: 100%;
             display: flex;
@@ -265,6 +300,38 @@ export const printPhotoData = (formData) => {
             justify-content: center;
           }
           
+          /* Circular magnifier overlaid on the right of the photo. Sits above
+             the pointer arrows (z-index 5) so nothing shows through it. */
+          .spot-inset {
+            position: absolute;
+            right: 8px;
+            top: 20%;
+            transform: translateY(-50%);
+            width: 33%;
+            aspect-ratio: 1 / 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            border-radius: 50%;
+            border: 2.5px solid #FFD700;
+            background-color: white;
+            box-sizing: border-box;
+            z-index: 9999;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .spot-inset img {
+            width: 100%;
+            height: 100%;
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            display: block;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+
           /* High-DPI print optimization - smooth, high-quality rescaling */
           @media print and (min-resolution: 300dpi) {
             .right-wrapper img {
@@ -293,6 +360,17 @@ export const printPhotoData = (formData) => {
               background-color: white !important;
               -webkit-print-color-adjust: exact !important;
               print-color-adjust: exact !important;
+            }
+
+            /* The loupe must always paint above the pointer arrows (z-index:5),
+               even if a browser promotes the arrow/composited layers. */
+            .spot-inset {
+              z-index: 9999 !important;
+            }
+            .spot-inset img {
+              transform: none !important;
+              backface-visibility: visible !important;
+              -webkit-backface-visibility: visible !important;
             }
           }
         </style>
@@ -367,6 +445,7 @@ export const printPhotoData = (formData) => {
                   ${formData.photoUrl ? `
                     <div style="
                       position: relative;
+                      isolation: isolate;
                       width: 100%;
                       height: 100%;
                       display: flex;
@@ -413,6 +492,11 @@ export const printPhotoData = (formData) => {
                   `}
                 </div>
                 <div class="footer">Result are only for skin of the sample.</div>
+                ${hasSpot ? `
+                  <div class="spot-inset">
+                    <img src="${magnifierSrc}" alt="Magnified spot" />
+                  </div>
+                ` : ''}
               </div>
             </div>
         </div>

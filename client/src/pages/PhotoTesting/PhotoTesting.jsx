@@ -11,6 +11,7 @@ import {
 } from './utils/componentLoader';
 import { withEnhancedLazyLoading } from './components/LazyLoadWrapper';
 import { createDefaultArrows } from './components/PhotoArrows';
+import { useJewelleryMagnifier } from './components/JewelleryMagnifier/useJewelleryMagnifier';
 import PVCCardDialog from './components/PVC/PVCCardDialog';
 
 // Reuse the Photo Studio editor (lazily) so its worker/engine chunks only load
@@ -117,6 +118,9 @@ const PhotoTesting = () => {
   // reopen while the card still shows the flattened result.
   const [originalPhotoUrl, setOriginalPhotoUrl] = useState(null);
   const [studioAdjustments, setStudioAdjustments] = useState(null);
+  // Owned here (not in the layout) so the print action can read the selected
+  // spot, zoom and preview scale. The layout renders this same state.
+  const magnifier = useJewelleryMagnifier(formData.photoUrl);
 
   const { handleTokenSearch, resetForm } = useTokenSearch(dispatch);
 
@@ -297,12 +301,26 @@ const PhotoTesting = () => {
     try {
       const { printPhotoData } = await loadUtility('printUtils');
 
+      const spot =
+        magnifier.enabled && magnifier.selection && magnifier.image && magnifier.natural
+          ? {
+              selection: magnifier.selection,
+              zoom: magnifier.zoom,
+              highlightSize: magnifier.highlightSize,
+              magnifierSize: magnifier.magnifierSize,
+              previewScale: magnifier.previewScale,
+              previewArea: magnifier.previewArea,
+              image: magnifier.image,
+              natural: magnifier.natural,
+            }
+          : null;
+
       const printData = {
         ...formData,
-        tokenNo,
         photoUrl: formData.photoUrl || null,
         photoScale,
-        arrows
+        arrows,
+        spot,
       };
 
       printPhotoData(printData);
@@ -312,7 +330,21 @@ const PhotoTesting = () => {
     } finally {
       focusTokenInput();
     }
-  }, [formData, tokenNo, photoScale, arrows, focusTokenInput]);
+  }, [
+    formData,
+    photoScale,
+    arrows,
+    focusTokenInput,
+    magnifier.enabled,
+    magnifier.selection,
+    magnifier.image,
+    magnifier.natural,
+    magnifier.zoom,
+    magnifier.highlightSize,
+    magnifier.magnifierSize,
+    magnifier.previewScale,
+    magnifier.previewArea,
+  ]);
 
   return (
     <Suspense fallback={<LoadingFallback progress={progressiveLoading.loadingState.progress} />}>
@@ -334,6 +366,7 @@ const PhotoTesting = () => {
           onEditImage={handleOpenEditor}
           arrows={arrows}
           onArrowChange={handleArrowChange}
+          magnifier={magnifier}
           // Pass enhanced lazy-loaded components with fallbacks
           components={{
             TestResultForm: TestResultFormWithFallback,

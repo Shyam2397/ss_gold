@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Printer, ImagePlus, RefreshCw, Trash2, ZoomIn, ZoomOut, SlidersHorizontal, CreditCard } from 'lucide-react';
+import { Camera, Printer, ImagePlus, RefreshCw, Trash2, ZoomIn, ZoomOut, SlidersHorizontal, CreditCard, ScanSearch } from 'lucide-react';
 import PhotoArrows from './PhotoArrows';
+import SpotOverlay from './JewelleryMagnifier/SpotOverlay';
+import MagnifierWindow from './JewelleryMagnifier/MagnifierWindow';
+import { computePreviewScale } from './JewelleryMagnifier/magnifierRender';
 
 // The card is authored at exactly 6in x 4in (96 CSS px per inch) so it matches
 // the printed sheet 1:1. On smaller viewports we scale the whole card (never the
@@ -26,6 +29,7 @@ const PhotoTestingLayout = ({
   onEditImage,
   arrows = [],
   onArrowChange,
+  magnifier,
   components = {}
 }) => {
   // Destructure the lazy-loaded components with default fallbacks
@@ -38,6 +42,38 @@ const PhotoTestingLayout = ({
   const photoAreaRef = useRef(null);
   const fitRef = useRef(null);
   const [cardScale, setCardScale] = useState(1);
+
+  // Publish the exact on-screen preview scale to the magnifier state so the
+  // print pipeline samples the same region the user sees.
+  useEffect(() => {
+    const el = photoAreaRef.current;
+    if (!el || !magnifier?.natural || !magnifier?.setPreviewScale) return undefined;
+    const compute = () => {
+      const areaW = el.clientWidth;
+      const areaH = el.clientHeight;
+      magnifier.setPreviewScale(
+        computePreviewScale({
+          areaW,
+          areaH,
+          photoScale,
+          natural: magnifier.natural,
+        })
+      );
+      magnifier.setPreviewArea?.({ w: areaW, h: areaH });
+    };
+    compute();
+    let observer;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(compute);
+      observer.observe(el);
+    } else {
+      window.addEventListener('resize', compute);
+    }
+    return () => {
+      if (observer) observer.disconnect();
+      else window.removeEventListener('resize', compute);
+    };
+  }, [magnifier?.natural, magnifier?.setPreviewScale, magnifier?.setPreviewArea, photoScale]);
 
   // Scale the fixed 6x4in card (plus its side controls) down to whatever width
   // the container can give, so the preview fits phones/tablets without changing
@@ -177,6 +213,16 @@ const PhotoTestingLayout = ({
                     </label>
                   )}
                   {formData.photoUrl && (
+                    <SpotOverlay
+                      enabled={magnifier.enabled}
+                      natural={magnifier.natural}
+                      photoScale={photoScale}
+                      selection={magnifier.selection}
+                      highlightSize={magnifier.highlightSize}
+                      onSelect={magnifier.selectSpot}
+                    />
+                  )}
+                  {formData.photoUrl && (
                     <PhotoArrows arrows={arrows} onChange={onArrowChange} containerRef={photoAreaRef} />
                   )}
                   <input
@@ -201,6 +247,18 @@ const PhotoTestingLayout = ({
           {/* Photo controls (overlaid on the z-axis, outside the card) */}
           {formData.photoUrl && (
             <div className="absolute left-full top-1/2 z-10 ml-4 flex -translate-y-1/2 flex-col gap-2">
+              <button
+                type="button"
+                onClick={magnifier.toggleEnabled}
+                title={magnifier.enabled ? 'Hide magnifier' : 'Show magnifier'}
+                aria-label="Toggle jewellery magnifier"
+                aria-pressed={magnifier.enabled}
+                className={`flex h-9 w-9 items-center justify-center rounded-full text-white shadow-lg transition-colors ${
+                  magnifier.enabled ? 'bg-amber-500 hover:bg-amber-600' : 'bg-gray-500 hover:bg-gray-600'
+                }`}
+              >
+                <ScanSearch className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 onClick={onEditImage}
@@ -253,6 +311,29 @@ const PhotoTestingLayout = ({
         </div>
         </div>
       </div>
+
+      {formData.photoUrl && (
+        <MagnifierWindow
+          image={magnifier.image}
+          natural={magnifier.natural}
+          arrows={arrows}
+          selection={magnifier.selection}
+          zoom={magnifier.zoom}
+          setZoom={magnifier.setZoom}
+          magnifierSize={magnifier.magnifierSize}
+          setMagnifierSize={magnifier.setMagnifierSize}
+          highlightSize={magnifier.highlightSize}
+          setHighlightSize={magnifier.setHighlightSize}
+          resetZoom={magnifier.resetZoom}
+          clearSelection={magnifier.clearSelection}
+          enabled={magnifier.enabled}
+          setEnabled={magnifier.setEnabled}
+          magnifierPos={magnifier.magnifierPos}
+          setMagnifierPos={magnifier.setMagnifierPos}
+          photoAreaRef={photoAreaRef}
+          previewScale={magnifier.previewScale}
+        />
+      )}
     </div>
   );
 };
