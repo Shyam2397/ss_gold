@@ -1,5 +1,6 @@
 const { app } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const { spawn } = require('child_process');
 const fetch = require('node-fetch');
 const log = require('electron-log');
@@ -8,17 +9,71 @@ const { PORTS } = require('./constants');
 const { state } = require('./state');
 const { ROOT_DIR, findAvailablePort, killPort, metrics } = require('./infrastructure');
 
-// Startup optimization
-async function waitForServer(url, maxRetries = 20) {
-  for (let i = 0; i < maxRetries; i++) {
+const MAX_BACKEND_LOG_LINES = 120;
+
+function pushBackendLog(buffer, stream, chunk) {
+  const text = String(chunk || '');
+  if (!text) return;
+  const lines = text.split(/\r?\n/).filter((line) => line.length > 0);
+  for (const line of lines) {
+    const entry = `[${stream}] ${line}`;
+    log.info(`[Backend]: ${line}`);
+    buffer.push(entry);
+    if (buffer.length > MAX_BACKEND_LOG_LINES) buffer.shift();
+  }
+}
+
+function getBackendReadyTimeoutMs() {
+  const raw = process.env.BACKEND_READY_TIMEOUT_MS;
+  const parsed = raw ? parseInt(raw, 10) : NaN;
+  if (Number.isFinite(parsed) && parsed >= 5000) return parsed;
+  return app.isPackaged ? 60000 : 20000;
+}
+
+async function waitForHttpOk(url, { timeoutMs = 20000, intervalMs = 500, isCancelled } = {}) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (typeof isCancelled === 'function' && isCancelled()) return false;
     try {
-      await fetch(url);
-      return true;
+      const res = await fetch(url, { method: 'GET' });
+      if (res.ok) return true;
     } catch (error) {
-      await new Promise(resolve => setTimeout(resolve, 250));
+      // keep polling
     }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
   return false;
+}
+
+async function waitForBackendHealth(port, { timeoutMs, isCancelled, onAttempt } = {}) {
+  const startedAt = Date.now();
+  const intervalMs = 500;
+  const healthUrl = `http://127.0.0.1:${port}/health`;
+  let lastError = null;
+  let attempts = 0;
+  while (Date.now() - startedAt < timeoutMs) {
+    attempts += 1;
+    if (typeof isCancelled === 'function' && isCancelled()) {
+      return { ok: false, attempts, lastError: lastError || new Error('Backend process exited before becoming ready') };
+    }
+    try {
+      const res = await fetch(healthUrl, { method: 'GET' });
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        if (json && json.status === 'healthy') {
+          return { ok: true, attempts, lastError: null, body: json };
+        }
+        lastError = new Error(`Health response not healthy (status=${json && json.status ? json.status : 'unknown'})`);
+      } else {
+        lastError = new Error(`Health check HTTP ${res.status}`);
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    if (typeof onAttempt === 'function') onAttempt(attempts, lastError);
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return { ok: false, attempts, lastError: lastError || new Error('Timed out waiting for backend health') };
 }
 
 // Correct server startup function
@@ -38,11 +93,11 @@ async function startServers() {
         state.backendPort = PORTS.SERVER;
         log.info(`Using externally managed development servers - Vite: ${viteEndpoint.origin}, Server: ${backendEndpoint.origin}`);
         const [viteReady, serverReady] = await Promise.all([
-          waitForServer(viteEndpoint.toString()),
-          waitForServer(backendEndpoint.toString()),
+          waitForHttpOk(viteEndpoint.toString(), { timeoutMs: 20000, intervalMs: 500 }),
+          waitForBackendHealth(PORTS.SERVER, { timeoutMs: 20000 }).then((r) => r.ok),
         ]);
         if (!viteReady || !serverReady) {
-          throw new Error('External development servers failed to start in time');
+          throw new Error('External development servers failed to become ready in time (check backend health/db/logs)');
         }
         const startupTime = metrics.endMeasure('servers-startup');
         log.info(`Servers started in ${startupTime}ms`);
@@ -74,10 +129,18 @@ async function startServers() {
           });
           state.backendServer.stdout.on('data', (data) => log.info(`[Backend]: ${data}`));
           state.backendServer.stderr.on('data', (data) => log.error(`[Backend Error]: ${data}`));
-          state.backendServer.on('error', reject);
+          state.backendServer.on('error', (err) => {
+            log.error('Failed to start backend server (dev):', err);
+            reject(err);
+          });
           state.backendServer.on('spawn', () => {
-            log.info('Backend server spawned');
-            resolve();
+            log.info('Backend server spawned (dev, pid=' + (state.backendServer.pid || 'unknown') + ')');
+          });
+          state.backendServer.on('exit', (code, signal) => {
+            log.error(`Backend server process exited (dev, exit event) code=${code}, signal=${signal}`);
+          });
+          state.backendServer.on('close', (code, signal) => {
+            log.error(`Backend server process closed (dev, close event) code=${code}, signal=${signal}`);
           });
         }),
         new Promise((resolve, reject) => {
@@ -101,12 +164,12 @@ async function startServers() {
       log.info('All development servers started');
 
       const [viteReady, serverReady] = await Promise.all([
-        waitForServer(`http://localhost:${PORTS.VITE}`),
-        waitForServer(`http://localhost:${PORTS.SERVER}`),
+        waitForHttpOk(`http://localhost:${PORTS.VITE}`, { timeoutMs: 20000, intervalMs: 500 }),
+        waitForBackendHealth(PORTS.SERVER, { timeoutMs: 20000 }).then((r) => r.ok),
       ]);
 
       if (!viteReady || !serverReady) {
-        throw new Error('Development servers failed to start in time');
+        throw new Error('Development servers failed to become ready in time (check backend health/db/logs)');
       }
     } else {
       // In production, only start the backend server
@@ -114,14 +177,39 @@ async function startServers() {
       state.backendPort = state.productionServerPort;
       log.info(`Production server port: ${state.productionServerPort}`);
 
+      const packagedServerDir = path.join(process.resourcesPath, 'server');
+      const bundledServerPath = app.isPackaged
+        ? [
+            path.join(packagedServerDir, 'server.bundle.js'),
+            path.join(packagedServerDir, 'dist', 'server.bundle.js'),
+          ].find((candidate) => fs.existsSync(candidate)) || null
+        : null;
+      const useBundledServer = Boolean(bundledServerPath);
+
       const serverPath = app.isPackaged
-        ? path.join(process.resourcesPath, 'server', 'server.js')
+        ? bundledServerPath || path.join(packagedServerDir, 'server.js')
         : path.join(ROOT_DIR, 'server', 'server.js');
-      const serverDir = path.dirname(serverPath);
+      // Keep cwd at the server root (not the bundle's dist dir) so dotenv finds
+      // resources/server/.env and any relative paths resolve as before.
+      const serverDir = app.isPackaged ? packagedServerDir : path.join(ROOT_DIR, 'server');
       const serverCommand = app.isPackaged ? process.execPath : 'node';
 
+      if (app.isPackaged) {
+        log.info(`Production backend entry: ${useBundledServer ? 'bundled (server.bundle.js)' : 'source (server.js, bundle not found)'}`);
+      }
+      log.info(`Production runtime: app.isPackaged=${app.isPackaged}, serverCommand=${serverCommand}`);
+      if (app.isPackaged) {
+        log.info(`ELECTRON_RUN_AS_NODE will be set for backend process (value=1)`);
+      }
       log.info(`Starting production server from: ${serverPath}`);
       log.info(`Working directory for server: ${serverDir}`);
+      log.info(
+        `Backend env: PORT=${state.backendPort}, NODE_ENV=production, ELECTRON_RUN_AS_NODE=${app.isPackaged ? '1' : '(unset)'}`
+      );
+
+      const backendLogBuffer = [];
+      let backendExitInfo = null;
+      let backendErrorEvent = null;
 
       state.backendServer = spawn(serverCommand, [serverPath], {
         cwd: serverDir,
@@ -135,41 +223,88 @@ async function startServers() {
         },
       });
 
-      state.backendServer.stdout.on('data', (data) => {
-        const output = data.toString().trim();
-        if (output) log.info(`[Backend]: ${output}`);
+      const backendProc = state.backendServer;
+
+      backendProc.stdout.on('data', (data) => {
+        pushBackendLog(backendLogBuffer, 'stdout', data);
       });
 
-      state.backendServer.stderr.on('data', (data) => {
-        const error = data.toString().trim();
-        if (error) log.error(`[Backend Error]: ${error}`);
+      backendProc.stderr.on('data', (data) => {
+        pushBackendLog(backendLogBuffer, 'stderr', data);
       });
 
-      state.backendServer.on('error', (err) => {
-        log.error('Failed to start backend server:', err);
+      backendProc.on('error', (err) => {
+        backendErrorEvent = err;
+        log.error('Failed to start/spawn backend server (error event):', err);
       });
 
-      state.backendServer.on('close', (code) => {
-        log.info(`Backend server process exited with code ${code}`);
+      backendProc.on('spawn', () => {
+        log.info('Backend server spawned for production (pid=' + (backendProc.pid || 'unknown') + ')');
       });
 
-      state.backendServer.on('spawn', () => {
-        log.info('Backend server spawned for production');
+      backendProc.on('exit', (code, signal) => {
+        backendExitInfo = { code, signal };
+        log.error(`Backend server process exited (exit event) with code=${code}, signal=${signal}`);
       });
 
-      if (!(await waitForServer(`http://localhost:${state.productionServerPort}`))) {
-        throw new Error('Production server failed to start in time');
+      backendProc.on('close', (code, signal) => {
+        backendExitInfo = { code, signal };
+        log.error(`Backend server process closed (close event) with code=${code}, signal=${signal}`);
+      });
+
+      const readyTimeoutMs = getBackendReadyTimeoutMs();
+      log.info(`Waiting for backend health at http://127.0.0.1:${state.backendPort}/health (timeout=${readyTimeoutMs}ms)`);
+
+      const isBackendGone = () =>
+        backendExitInfo !== null || backendErrorEvent !== null || !backendProc || backendProc.exitCode !== null;
+
+      const healthResult = await waitForBackendHealth(state.productionServerPort, {
+        timeoutMs: readyTimeoutMs,
+        isCancelled: isBackendGone,
+        onAttempt: (attempts, lastError) => {
+          if (attempts % 4 === 0) {
+            log.warn(
+              `Backend health not ready yet (attempts=${attempts}, lastError=${lastError && lastError.message ? lastError.message : String(lastError)})`
+            );
+          }
+        },
+      });
+
+      if (!healthResult.ok) {
+        const tail = backendLogBuffer.length ? `\n--- Backend last ${backendLogBuffer.length} log line(s) ---\n${backendLogBuffer.join('\n')}` : '\n--- Backend log buffer empty (no stdout/stderr captured) ---';
+        const details = [
+          `Production backend failed readiness check.`,
+          `serverPath=${serverPath}`,
+          `cwd=${serverDir}`,
+          `serverCommand=${serverCommand}`,
+          `ELECTRON_RUN_AS_NODE=${app.isPackaged ? '1' : '(unset)'}`,
+          `PORT=${state.backendPort}`,
+          `NODE_ENV=production`,
+          `healthUrl=http://127.0.0.1:${state.backendPort}/health`,
+          `timeoutMs=${readyTimeoutMs}`,
+          `healthAttempts=${healthResult.attempts}`,
+          `lastHealthError=${healthResult.lastError && healthResult.lastError.message ? healthResult.lastError.message : String(healthResult.lastError)}`,
+          `backendErrorEvent=${backendErrorEvent ? (backendErrorEvent.stack || backendErrorEvent.message || String(backendErrorEvent)) : 'none'}`,
+          `backendExit=${backendExitInfo ? `code=${backendExitInfo.code}, signal=${backendExitInfo.signal}` : 'none'}`,
+          `backendPid=${backendProc && backendProc.pid ? backendProc.pid : 'none'}`,
+          tail,
+        ].join('\n');
+        log.error(details);
+        throw new Error(
+          `Production server failed to become healthy in time (http://127.0.0.1:${state.backendPort}/health). See logs for backend output and exit/error details.`
+        );
       }
-      log.info('Production server is ready.');
+
+      log.info(`Production server is ready (health OK after ${healthResult.attempts} attempt(s)).`);
     }
 
     state.serverReady = true;
     const startupTime = metrics.endMeasure('servers-startup');
     log.info(`Servers started in ${startupTime}ms`);
   } catch (error) {
-    log.error('Server startup failed:', error);
+    log.error('Server startup failed:', error && error.stack ? error.stack : error);
     throw error;
   }
 }
 
-module.exports = { waitForServer, startServers };
+module.exports = { waitForServer: waitForHttpOk, startServers };

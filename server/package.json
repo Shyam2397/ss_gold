@@ -17,18 +17,13 @@
   "license": "ISC",
   "description": "Modular backend server for gold testing application",
   "dependencies": {
-    "bcrypt": "^5.1.1",
     "bcryptjs": "^2.4.3",
     "body-parser": "^1.20.2",
     "cors": "^2.8.5",
     "dotenv": "^16.3.1",
     "express": "^4.19.2",
-    "express-validator": "^7.0.1",
     "jsonwebtoken": "^9.0.2",
-    "pg": "^8.13.1",
-    "winston": "^3.11.0",
-    "worker-loader": "^3.0.8",
-    "xlsx": "^0.18.5"
+    "pg": "^8.13.1"
   },
   "devDependencies": {
     "axios": "^1.7.9",

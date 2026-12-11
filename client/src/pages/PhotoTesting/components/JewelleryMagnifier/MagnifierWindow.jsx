@@ -86,7 +86,7 @@ export default function MagnifierWindow({
     if (area) {
       const r = area.getBoundingClientRect();
       // Clear the photo-control column that sits just right of the card.
-      x = r.right + 72;
+      x = r.right + 104;
       if (x + panelW > vw - 8) x = Math.max(8, r.left - panelW - 72);
       x = Math.min(Math.max(8, x), Math.max(8, vw - panelW - 8));
       y = r.top + (r.height - panelH) / 2;

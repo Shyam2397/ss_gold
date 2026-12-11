@@ -18,7 +18,7 @@ const cashbookRoutes = require('./routes/cashbookRoutes');
 const companyDetailsRoutes = require('./routes/companyDetailsRoutes');
 
 const app = express();
-const port = process.env.PORT;
+const port = parseInt(process.env.PORT, 10) || 3001;
 
 // Middleware
 app.use(cors());
@@ -53,6 +53,7 @@ app.get('/health', async (req, res) => {
 // Initialize database and start server
 const startServer = async () => {
   try {
+    console.log(`[Server] Starting with PORT=${port}, NODE_ENV=${process.env.NODE_ENV || 'unset'}`);
     // Test database connection
     await pool.query('SELECT NOW()');
 
@@ -73,6 +74,7 @@ const startServer = async () => {
     app.use('/api/company-details', companyDetailsRoutes);
 
     const server = app.listen(port, () => {
+      console.log(`[Server] Listening on port ${port}`);
       if (process.env.NODE_ENV === 'development') {
         console.log(`Development mode: Detailed error messages enabled`);
       }

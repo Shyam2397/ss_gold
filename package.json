@@ -1,6 +1,6 @@
 {
   "name": "ss_gold",
-  "version": "2.2.8",
+  "version": "2.2.9",
   "main": "main.js",
   "author": "Shyam Sundar",
   "description": "gold testing applicaton",
@@ -10,7 +10,8 @@
     "electron": "wait-on http://localhost:3000 && electron .",
     "dev": "cross-env ELECTRON_START_URL=http://localhost:3000 ELECTRON_BACKEND_URL=http://localhost:5009 concurrently --kill-others \"yarn client\" \"yarn server\" \"yarn electron\"",
     "prebuild": "if exist dist ( rmdir /s /q dist )",
-    "build": "electron-builder",
+    "build:server": "esbuild server/server.js --bundle --platform=node --target=node22 --format=cjs --outfile=server/dist/server.bundle.js --external:pg-native --external:pg-cloudflare --log-level=warning",
+    "build": "yarn build:server && electron-builder",
     "postinstall": "cd server && yarn install"
   },
   "dependencies": {
@@ -26,6 +27,7 @@
     "cross-env": "^10.0.0",
     "electron": "^37.3.1",
     "electron-builder": "^26.0.12",
+    "esbuild": "^0.28.2",
     "nodemon": "^3.1.9",
     "wait-on": "^8.0.3"
   },
@@ -66,14 +68,10 @@
         "to": "server",
         "filter": [
           "**/*",
-          "!node_modules/"
-        ]
-      },
-      {
-        "from": "server/node_modules/",
-        "to": "server/node_modules/",
-        "filter": [
-          "**/*"
+          "!node_modules/**/*",
+          "!.wwebjs_auth/**/*",
+          "!skin_tests.json",
+          "!.env.example"
         ]
       },
       {

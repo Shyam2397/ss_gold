@@ -11,7 +11,8 @@ const stateManager = {
       store.set('lastState', {
         metrics: metrics.performanceHistory,
         timestamp: Date.now(),
-        windowState: state.mainWindow ? state.mainWindow.getBounds() : null
+        windowState:
+          state.mainWindow && !state.mainWindow.isDestroyed() ? state.mainWindow.getBounds() : null
       });
     } catch (error) {
       log.error('Failed to save application state:', error);
