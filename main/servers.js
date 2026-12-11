@@ -7,7 +7,7 @@ const log = require('electron-log');
 
 const { PORTS } = require('./constants');
 const { state } = require('./state');
-const { ROOT_DIR, findAvailablePort, killPort, metrics } = require('./infrastructure');
+const { ROOT_DIR, findAvailablePort, killPort, metrics, getOrCreateJwtSecret } = require('./infrastructure');
 
 const MAX_BACKEND_LOG_LINES = 120;
 
@@ -82,6 +82,10 @@ async function startServers() {
   try {
     log.info('Starting servers...');
 
+    // Generated once per install and kept in userData. Passing it in the child
+    // environment overrides any value that may still sit in a bundled .env.
+    const jwtSecret = getOrCreateJwtSecret();
+
     if (!app.isPackaged) {
       const externalViteUrl = process.env.ELECTRON_START_URL;
       if (externalViteUrl) {
@@ -125,7 +129,11 @@ async function startServers() {
             cwd: path.join(ROOT_DIR, 'server'),
             shell: true,
             windowsHide: true,
-            env: { ...process.env, PORT: state.backendPort },
+            env: {
+              ...process.env,
+              PORT: state.backendPort,
+              ...(jwtSecret ? { JWT_SECRET: jwtSecret } : {}),
+            },
           });
           state.backendServer.stdout.on('data', (data) => log.info(`[Backend]: ${data}`));
           state.backendServer.stderr.on('data', (data) => log.error(`[Backend Error]: ${data}`));
@@ -219,6 +227,7 @@ async function startServers() {
           ...process.env,
           PORT: state.backendPort,
           NODE_ENV: 'production',
+          ...(jwtSecret ? { JWT_SECRET: jwtSecret } : {}),
           ...(app.isPackaged ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
         },
       });

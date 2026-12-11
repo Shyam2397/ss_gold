@@ -1,6 +1,6 @@
 {
   "name": "ss_gold",
-  "version": "2.2.9",
+  "version": "2.3.0",
   "main": "main.js",
   "author": "Shyam Sundar",
   "description": "gold testing applicaton",
@@ -71,6 +71,7 @@
           "!node_modules/**/*",
           "!.wwebjs_auth/**/*",
           "!skin_tests.json",
+          "!.env",
           "!.env.example"
         ]
       },

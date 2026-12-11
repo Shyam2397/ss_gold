@@ -2,6 +2,7 @@ const { app } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
+const crypto = require('crypto');
 const { exec } = require('child_process');
 const fetch = require('node-fetch');
 const log = require('electron-log');
@@ -20,6 +21,28 @@ const getSettingsFilePath = () => {
 };
 
 const getSplashBrandingCachePath = () => path.join(app.getPath('userData'), 'splash-branding.json');
+
+const getJwtSecretPath = () => path.join(app.getPath('userData'), 'jwt-secret');
+
+// Each installation signs session tokens with its own secret. It lives in
+// userData, never in the shipped bundle, so a leaked installer or repository
+// cannot be used to forge tokens on another machine.
+const getOrCreateJwtSecret = () => {
+  try {
+    const secretPath = getJwtSecretPath();
+    if (fs.existsSync(secretPath)) {
+      const existing = fs.readFileSync(secretPath, 'utf8').trim();
+      if (existing) return existing;
+    }
+    const secret = crypto.randomBytes(48).toString('hex');
+    fs.writeFileSync(secretPath, secret, { encoding: 'utf8', mode: 0o600 });
+    log.info('Generated a new per-install JWT secret.');
+    return secret;
+  } catch (error) {
+    log.warn('Failed to read or create the JWT secret:', error.message);
+    return null;
+  }
+};
 
 const getIconPath = () => path.join(
   app.isPackaged ? process.resourcesPath : ROOT_DIR,
@@ -357,6 +380,8 @@ module.exports = {
   monitorMemory,
   getSettingsFilePath,
   getSplashBrandingCachePath,
+  getJwtSecretPath,
+  getOrCreateJwtSecret,
   getIconPath,
   getLogoPath,
   getPreloadPath,

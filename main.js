@@ -16,6 +16,21 @@ const { createWindow, createSplashWindow } = require('./main/windows');
 const { registerIpcHandlers } = require('./main/ipc');
 const { registerLifecycle, stateManager } = require('./main/lifecycle');
 
+// Only one copy may run, otherwise two backends would share the same database
+// and fight over ports. A second launch focuses the existing window instead.
+if (!app.requestSingleInstanceLock()) {
+  log.warn('Another instance is already running. Closing this one.');
+  app.quit();
+  return;
+}
+
+app.on('second-instance', () => {
+  if (!state.mainWindow || state.mainWindow.isDestroyed()) return;
+  if (state.mainWindow.isMinimized()) state.mainWindow.restore();
+  state.mainWindow.show();
+  state.mainWindow.focus();
+});
+
 registerIpcHandlers();
 registerLifecycle();
 

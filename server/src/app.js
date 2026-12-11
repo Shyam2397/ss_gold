@@ -20,17 +20,19 @@ const companyDetailsRoutes = require('./routes/companyDetailsRoutes');
 const app = express();
 const port = parseInt(process.env.PORT, 10) || 3001;
 
-// Middleware
-app.use(cors());
-app.use(bodyParser.json());
+// The API only serves the local desktop app. Requests from the packaged
+// renderer arrive with a file:// (null) origin, and development runs from a
+// localhost Vite origin; anything else is rejected.
+const LOCAL_ORIGIN_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const isAllowedOrigin = (origin) => !origin || origin === 'null' || LOCAL_ORIGIN_PATTERN.test(origin);
 
-// Error handling middleware
-app.use((err, req, res, next) => {
-  console.error('Unhandled error:', err);
-  res.status(500).json({
-    error: process.env.NODE_ENV === 'development' ? err.message : 'Internal server error'
-  });
-});
+app.use(cors({
+  origin(origin, callback) {
+    if (isAllowedOrigin(origin)) return callback(null, true);
+    return callback(new Error('Not allowed by CORS'));
+  }
+}));
+app.use(bodyParser.json());
 
 // Health check endpoint
 app.get('/health', async (req, res) => {
@@ -73,7 +75,16 @@ const startServer = async () => {
     app.use('/api/cashbook', cashbookRoutes);
     app.use('/api/company-details', companyDetailsRoutes);
 
-    const server = app.listen(port, () => {
+    // Error handling must come after the routes so it can actually catch them.
+    app.use((err, req, res, next) => {
+      console.error('Unhandled error:', err);
+      res.status(500).json({
+        error: process.env.NODE_ENV === 'development' ? err.message : 'Internal server error'
+      });
+    });
+
+    // Bind to loopback only so the local API is never exposed to the LAN.
+    const server = app.listen(port, '127.0.0.1', () => {
       console.log(`[Server] Listening on port ${port}`);
       if (process.env.NODE_ENV === 'development') {
         console.log(`Development mode: Detailed error messages enabled`);

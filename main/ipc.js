@@ -21,17 +21,22 @@ function registerIpcHandlers() {
   });
 
   ipcMain.on('memoryInfo', (event, memoryInfo) => {
-    if (memoryInfo.process.heapUsed > 0.9 * memoryInfo.process.heapTotal) {
+    const usage = memoryInfo && memoryInfo.process;
+    if (!usage) return;
+    if (usage.heapUsed > 0.9 * usage.heapTotal) {
       log.warn('High memory usage detected');
       if (global.gc) global.gc();
     }
   });
 
   ipcMain.handle('getWindowState', () => {
+    if (!state.mainWindow || state.mainWindow.isDestroyed()) return null;
     return state.mainWindow.getBounds();
   });
 
   ipcMain.on('setWindowState', (event, bounds) => {
+    if (!state.mainWindow || state.mainWindow.isDestroyed()) return;
+    if (!bounds || typeof bounds !== 'object') return;
     state.mainWindow.setBounds(bounds);
   });
 

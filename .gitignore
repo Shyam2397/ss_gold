@@ -9,3 +9,6 @@ node_modules
 data
 
 dist
+
+# Environment secrets must never be committed or shipped
+.env
