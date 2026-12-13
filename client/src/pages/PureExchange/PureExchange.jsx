@@ -1,4 +1,4 @@
-import React, { useReducer, useRef, useCallback, useEffect } from 'react';
+import React, { useReducer, useRef, useCallback, useEffect, useMemo } from 'react';
 import {
     FiSave,
     FiRotateCcw,
@@ -16,6 +16,8 @@ import TableRow from './components/TableRow';
 import { TableSkeleton } from './components/SkeletonLoaders';
 import { printPureExchange } from './utils/printUtils';
 import { toStorageDate, toStorageTime } from '../../utils/dateUtils';
+import { useCompanyDetails } from '../../context/CompanyDetailsContext';
+import { resolvePrintCompany } from '../../lib/companyBranding';
 const ThermalPrinter = React.lazy(() => import('./ThermalPrinter'));
 
 // Suspense fallback component
@@ -128,6 +130,8 @@ const PureExchange = () => {
     const { tokenNo, point, tableData, error, errorSeverity, loading } = state;
     const { checkExists, createPureExchangeAsync: createExchange, isCreating } = usePureExchange();
     const navigate = useNavigate();
+    const { companyDetails } = useCompanyDetails();
+    const printCompany = useMemo(() => resolvePrintCompany(companyDetails), [companyDetails]);
     
     // Combine local loading state with API creating state for UI feedback
     const isLoading = loading || isCreating;
@@ -538,7 +542,7 @@ const handleSubmitForm = (event) => {
             }
 
             try {
-                const printOutcome = await printPureExchange(rowsToPrint);
+                const printOutcome = await printPureExchange(rowsToPrint, printCompany);
                 // The save is confirmed either way; the print only counts as
                 // done when the spooler took the job.
                 setErrorWithTimeout(
@@ -733,6 +737,7 @@ const handleSubmitForm = (event) => {
                             <React.Suspense fallback={<PrinterFallback />}>
                                 <ThermalPrinter
                                     tableData={tableData}
+                                    company={printCompany}
                                     onEmpty={() => {
                                         setErrorWithTimeout('Please add at least one entry before printing.');
                                         focusTokenInput();

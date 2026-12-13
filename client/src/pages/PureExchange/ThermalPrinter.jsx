@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { FiPrinter } from 'react-icons/fi';
 import { printPureExchange } from './utils/printUtils';
 
-const ThermalPrinter = ({ tableData, onEmpty, onPrinted, onError }) => {
+const ThermalPrinter = ({ tableData, company, onEmpty, onPrinted, onError }) => {
   const [isPrinting, setIsPrinting] = useState(false);
   // Printed jobs spawn a hidden window and reach the spooler, so a rapid
   // double-click would queue the same receipt twice. The ref closes the gap
@@ -22,7 +22,7 @@ const ThermalPrinter = ({ tableData, onEmpty, onPrinted, onError }) => {
     try {
       // The outcome says whether printing was actually confirmed, so the page
       // can avoid claiming a receipt printed when the dialog may be cancelled.
-      const outcome = await printPureExchange(tableData);
+      const outcome = await printPureExchange(tableData, company);
       if (onPrinted) onPrinted(outcome);
     } catch (error) {
       console.error('Print failed:', error);

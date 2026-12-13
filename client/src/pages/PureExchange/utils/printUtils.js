@@ -1,6 +1,11 @@
 import loadImage from 'blueimp-load-image';
 import { formatDate } from '../../../utils/dateUtils';
-import logoPath from '../../../assets/logo.png';
+import {
+    escapeHtml,
+    formatCompanyAddress,
+    formatCompanyPhone,
+    resolvePrintCompany,
+} from '../../../lib/companyBranding';
 
 export const convertImageToBase64 = (imagePath) => {
     return new Promise((resolve, reject) => {
@@ -20,31 +25,39 @@ export const convertImageToBase64 = (imagePath) => {
 };
 
 // The silent-print path hands this markup to the Electron main process, which
-// loads it via a `data:` URL. That document has no base path, so a plain
-// "/assets/logo.png" reference resolves to nothing and the logo is simply absent
-// from the slip - with no error. A production build inlines the PNG via
-// `assetsInlineLimit`, but the dev server does not and main.js points an
-// unpackaged app at http://localhost:3000, so convert it at runtime too.
+// loads it via a `data:` URL. That document has no base path, so an asset-path
+// logo would be silently missing. Convert the saved logo to base64 and cache by
+// source so a logo changed in Settings replaces the old one without a restart.
 //
-// A logo failure must never block printing, so fall back to the raw asset path.
-// `null` = not resolved yet, `false` = unavailable.
-let printLogoCache = null;
-const getEstimateLogo = async () => {
-    if (printLogoCache !== null) return printLogoCache || null;
+// A logo failure must never block printing; the receipt is printed without it.
+const printLogoCache = new Map();
 
+const preparePrintLogo = async (logoSource) => {
+    if (!logoSource) return null;
     try {
-        printLogoCache = (await convertImageToBase64(logoPath)) || false;
+        return (await convertImageToBase64(logoSource)) || null;
     } catch (err) {
         console.error('Logo could not be prepared, printing without it:', err);
-        printLogoCache = false;
+        return null;
     }
-    return printLogoCache || logoPath;
 };
 
-// Resolves the logo inside the builder rather than taking it as an argument, so
-// no caller can accidentally hand it the un-inlined asset path.
-export const buildPrintHtml = async (rows) => {
-    const logo = await getEstimateLogo();
+const getPrintLogo = (logoSource) => {
+    if (!logoSource) return Promise.resolve(null);
+    if (printLogoCache.has(logoSource)) {
+        return Promise.resolve(printLogoCache.get(logoSource));
+    }
+    return preparePrintLogo(logoSource).then((base64) => {
+        printLogoCache.set(logoSource, base64);
+        return base64;
+    });
+};
+
+export const buildPrintHtml = async (rows, company = null) => {
+    const printCompany = resolvePrintCompany(company);
+    const logo = await getPrintLogo(printCompany.logo);
+    const companyAddress = formatCompanyAddress(printCompany);
+    const companyPhone = formatCompanyPhone(printCompany);
 
     const tableData = rows || [];
     // Rows carry the storage-format date (ISO), so render it day-first for the
@@ -55,6 +68,8 @@ export const buildPrintHtml = async (rows) => {
     const htmlContent = `
       <html>
         <head>
+          <meta charset="utf-8" />
+          <title>${escapeHtml(`Pure Exchange Estimate - ${printCompany.name}`)}</title>
           <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Allura&display=swap" rel="stylesheet">
       <style>
             @page {
@@ -85,6 +100,24 @@ export const buildPrintHtml = async (rows) => {
               filter: grayscale(100%) contrast(120%) brightness(0%);
               -webkit-print-color-adjust: exact !important;
               print-color-adjust: exact !important;
+            }
+            .company-name {
+              text-align: center;
+              font-size: 16px;
+              font-weight: 700;
+              line-height: 1.15;
+            }
+            .company-tagline {
+              text-align: center;
+              font-size: 13px;
+              font-weight: 600;
+              line-height: 1.2;
+            }
+            .company-detail {
+              text-align: center;
+              font-size: 11px;
+              font-weight: 500;
+              line-height: 1.2;
             }
             .info-date {
               display: flex;
@@ -147,16 +180,20 @@ export const buildPrintHtml = async (rows) => {
           </style>
         </head>
         <body>
-          <img src="${logo}" alt="SS GOLD Logo" class="logo"/>
+          ${logo ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(`${printCompany.name} Logo`)}" class="logo"/>` : ''}
+          <div class="company-name">${escapeHtml(printCompany.name)}</div>
+          ${printCompany.tagline ? `<div class="company-tagline">${escapeHtml(printCompany.tagline)}</div>` : ''}
+          ${companyAddress ? `<div class="company-detail">${escapeHtml(companyAddress)}</div>` : ''}
+          ${companyPhone ? `<div class="company-detail">${escapeHtml(companyPhone)}</div>` : ''}
           <div class="center">
             << ROUGH ESTIMATE >>
           </div>
           <div class="info-date">
-            <span>${formatDate(firstRow.date, 'dd-MM-yyyy')}</span>
-            <span>${firstRow.time || ''}</span>
+            <span>${escapeHtml(formatDate(firstRow.date, 'dd-MM-yyyy'))}</span>
+            <span>${escapeHtml(firstRow.time || '')}</span>
           </div>
           <div class="header">
-            ${firstRow.name || ''}
+            ${escapeHtml(firstRow.name || '')}
           </div>
           <div class="divider"></div>
           <table>
@@ -175,7 +212,7 @@ export const buildPrintHtml = async (rows) => {
 
               return `
                 <tr>
-                  <td class="token">${row.tokenNo}</td>
+                  <td class="token">${escapeHtml(row.tokenNo ?? '')}</td>
                   <td>${adjustedWeight}</td>
                   <td>${exGold.toFixed(2)}</td>
                   <td>${pure}</td>
@@ -263,13 +300,13 @@ const printViaDialog = (htmlContent) => {
 // the truth. `confirmed: true` means the spooler accepted the job. The dialog
 // path cannot be confirmed - window.print() only opens a dialog the operator may
 // cancel - so it reports false instead of a success the app cannot vouch for.
-export const printPureExchange = async (rows) => {
+export const printPureExchange = async (rows, company = null) => {
     const tableData = rows || [];
     if (tableData.length === 0) return { confirmed: false, reason: 'empty' };
 
-    // The logo is inlined by buildPrintHtml - a `data:` URL print cannot resolve an
-    // asset path, so an un-inlined logo is silently missing.
-    const htmlContent = await buildPrintHtml(tableData);
+    // The saved logo is inlined by buildPrintHtml - a `data:` URL print cannot
+    // resolve a file path, so the company snapshot is resolved by the caller.
+    const htmlContent = await buildPrintHtml(tableData, company);
 
     // Check if running in Electron environment
     const isElectronEnv = window.electron && window.electron.isElectron;
