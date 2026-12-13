@@ -2,6 +2,8 @@ import React, { useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Phone, CreditCard, Printer } from 'lucide-react';
 import { printCustomerStatement } from '../utils/printUtils';
 import { formatCurrency } from '../../../utils/format';
+import { useCompanyDetails } from '../../../context/CompanyDetailsContext';
+import { resolvePrintCompany } from '../../../lib/companyBranding';
 
 const CustomerGroup = ({
   code,
@@ -14,6 +16,7 @@ const CustomerGroup = ({
   isVanishing
 }) => {
   const [printStatus, setPrintStatus] = useState('');
+  const { companyDetails } = useCompanyDetails();
   // A statement is physical paper, so a double-click must not produce two
   // receipts. `disabled` alone would not help, since it only applies after a
   // re-render.
@@ -26,13 +29,16 @@ const CustomerGroup = ({
     setPrintStatus('Printing…');
 
     try {
-      const outcome = await printCustomerStatement({
-        customerName,
-        customerPhone,
-        code,
-        totalAmount,
-        entries: customers
-      });
+      const outcome = await printCustomerStatement(
+        {
+          customerName,
+          customerPhone,
+          code,
+          totalAmount,
+          entries: customers
+        },
+        resolvePrintCompany(companyDetails)
+      );
 
       setPrintStatus(outcome.confirmed ? 'Printed' : 'Printed (check printer)');
     } catch (error) {

@@ -1,30 +1,16 @@
-// Import the logo
 // The silent-print path hands this HTML to the Electron main process, which loads
-// it via a `data:` URL. That document has no base path, so a normal
-// "/assets/logo.png" reference resolves to nothing and the statement header prints
-// blank - with no error, since a missing image is not reported. The logo therefore
-// has to be inlined as a data URI.
+// it via a `data:` URL. That document has no base path, so an asset-path logo
+// would be silently missing. Convert the saved logo to base64 and cache by source
+// so a logo changed in Settings replaces the old one without a restart.
 //
-// A production build does that via `assetsInlineLimit` in vite.config.js, but the
-// dev server does not, and main.js points an unpackaged app at
-// http://localhost:3000. `getStatementLogo` below converts it at runtime as well,
-// exactly like the Token receipt does.
+// A logo failure must never block the receipt; the statement prints without it.
 import loadImage from 'blueimp-load-image';
-import logoPath from '../../../assets/logo.png';
-
-// Preload images to ensure they're loaded before printing
-export const preloadImages = (imagePaths) => {
-  return Promise.all(
-    imagePaths.map(path => 
-      new Promise((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve({ path, img });
-        img.onerror = resolve; // Resolve even if image fails to load
-        img.src = path;
-      })
-    )
-  );
-};
+import {
+  escapeHtml,
+  formatCompanyAddress,
+  formatCompanyPhone,
+  resolvePrintCompany,
+} from '../../../lib/companyBranding';
 
 export const convertImageToBase64 = (imagePath) => {
   return new Promise((resolve, reject) => {
@@ -43,21 +29,27 @@ export const convertImageToBase64 = (imagePath) => {
   });
 };
 
-// A logo failure must never block the receipt, so fall back to the raw asset
-// path - which still works for the browser-dialog print. `null` = not resolved
-// yet, `false` = unavailable.
-let printLogoCache = null;
-const getStatementLogo = async () => {
-  if (printLogoCache !== null) return printLogoCache || null;
+const printLogoCache = new Map();
 
+const prepareStatementLogo = async (logoSource) => {
+  if (!logoSource) return null;
   try {
-    await preloadImages([logoPath]);
-    printLogoCache = (await convertImageToBase64(logoPath)) || false;
+    return (await convertImageToBase64(logoSource)) || null;
   } catch (err) {
     console.error('Logo could not be prepared, printing without it:', err);
-    printLogoCache = false;
+    return null;
   }
-  return printLogoCache || logoPath;
+};
+
+const getStatementLogo = (logoSource) => {
+  if (!logoSource) return Promise.resolve(null);
+  if (printLogoCache.has(logoSource)) {
+    return Promise.resolve(printLogoCache.get(logoSource));
+  }
+  return prepareStatementLogo(logoSource).then((base64) => {
+    printLogoCache.set(logoSource, base64);
+    return base64;
+  });
 };
 
 // Format date for display as dd-mm-yy
@@ -112,9 +104,12 @@ const formatTestName = (testName) => {
 };
 
 // Generate print content for customer statement
-export const generateCustomerStatementContent = (customerData, logo = logoPath) => {
+export const generateCustomerStatementContent = (customerData, company = null, logo = null) => {
   const { customerName, customerPhone, code, totalAmount, entries = [] } = customerData;
-  
+  const printCompany = resolvePrintCompany(company);
+  const companyAddress = formatCompanyAddress(printCompany);
+  const companyPhone = formatCompanyPhone(printCompany);
+
   // Format currency
   const formatCurrency = (amount) => {
     return new Intl.NumberFormat('en-IN', {
@@ -128,10 +123,10 @@ export const generateCustomerStatementContent = (customerData, logo = logoPath) 
   // Generate rows for each entry
   const entryRows = entries.map(entry => `
     <tr>
-      <td class="token">${entry.tokenNo || ''}</td>
-      <td class="date">${formatDate(entry.date)}</td>
-      <td class="test">${formatTestName(entry.test) || ''}</td>
-      <td class="amount">${entry.amount ? `₹${entry.amount}` : ''}</td>
+      <td class="token">${escapeHtml(entry.tokenNo || '')}</td>
+      <td class="date">${escapeHtml(formatDate(entry.date))}</td>
+      <td class="test">${escapeHtml(formatTestName(entry.test) || '')}</td>
+      <td class="amount">${entry.amount ? `₹${escapeHtml(entry.amount)}` : ''}</td>
     </tr>
   `).join('');
 
@@ -139,7 +134,7 @@ export const generateCustomerStatementContent = (customerData, logo = logoPath) 
     <!DOCTYPE html>
     <html>
       <head>
-        <title>Customer Statement - SS GOLD</title>
+        <title>${escapeHtml(`Customer Statement - ${printCompany.name}`)}</title>
         <style>
           @page { 
             size: 80mm auto; 
@@ -195,7 +190,7 @@ export const generateCustomerStatementContent = (customerData, logo = logoPath) 
             margin: 0;
             line-height: 1.2;
           }
-          .header-subtitle:nth-child(2) {
+          .header-subtitle.company-tagline {
             font-size: 14px;
             font-weight: bold;
           }
@@ -275,26 +270,26 @@ export const generateCustomerStatementContent = (customerData, logo = logoPath) 
         </style>
       </head>
       <body>
-       <div class="header">
+        <div class="header">
           <div class="header-text">
             <div class="logo-container">
-                <img src="${logo}" alt="SS GOLD Logo" class="logo"/>
-                <h1 class="header-title">SS GOLD</h1>
+                ${logo ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(`${printCompany.name} Logo`)}" class="logo"/>` : ''}
+                <h1 class="header-title">${escapeHtml(printCompany.name)}</h1>
             </div>
-            <p class="header-subtitle">Computer X-ray Testing</p>
-            <p class="header-subtitle">59, Main Bazaar, Nilakottai - 624208</p>
-            <p class="header-subtitle">Ph.No: 8903225544</p>
+            ${printCompany.tagline ? `<p class="header-subtitle company-tagline">${escapeHtml(printCompany.tagline)}</p>` : ''}
+            ${companyAddress ? `<p class="header-subtitle">${escapeHtml(companyAddress)}</p>` : ''}
+            ${companyPhone ? `<p class="header-subtitle">${escapeHtml(companyPhone)}</p>` : ''}
           </div>        
         </div>
         
         <div class="customer-info">
           <div class="info-row">
-            <span>${customerName || 'N/A'}</span>
+            <span>${escapeHtml(customerName || 'N/A')}</span>
           </div>
           <div class="info-row">
             <div class="secondary-info">
-              <span>${code || 'N/A'}</span>
-              <span>${customerPhone || 'N/A'}</span>
+              <span>${escapeHtml(code || 'N/A')}</span>
+              <span>${escapeHtml(customerPhone || 'N/A')}</span>
             </div>
           </div>
         </div>
@@ -364,12 +359,13 @@ const printViaDialog = (printContent) => {
  *   only when the spooler took the job; the dialog path cannot be confirmed
  *   because the operator may cancel it.
  */
-export const printCustomerStatement = async (customerData) => {
-  // Inline the logo before generating the markup - a `data:` URL print cannot
-  // resolve an asset path, so an un-inlined logo silently prints a blank header.
-  const logo = await getStatementLogo();
+export const printCustomerStatement = async (customerData, company = null) => {
+  // Inline the saved logo before generating the markup - a `data:` URL print
+  // cannot resolve a file path, so an un-inlined logo prints a blank header.
+  const printCompany = resolvePrintCompany(company);
+  const logo = await getStatementLogo(printCompany.logo);
 
-  const printContent = generateCustomerStatementContent(customerData, logo);
+  const printContent = generateCustomerStatementContent(customerData, printCompany, logo);
 
   const isElectronEnv = window.electron && window.electron.isElectron;
 
