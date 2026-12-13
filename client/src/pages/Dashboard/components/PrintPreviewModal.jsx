@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FiPrinter, FiX } from 'react-icons/fi';
 import { generatePrintContent, printData } from '../../SkinTesting/utils/printUtils';
+import { useCompanyDetails } from '../../../context/CompanyDetailsContext';
+import { resolvePrintCompany } from '../../../lib/companyBranding';
+import { usePreference } from '../../../lib/preferences';
 
 // The print sheet is authored at 210mm x 99mm; convert to CSS pixels (96dpi)
 // so the iframe can be scaled down to fit smaller viewports.
@@ -11,10 +14,16 @@ const PrintPreviewModal = ({ open, data, onClose }) => {
   const [printing, setPrinting] = useState(false);
   const [scale, setScale] = useState(1);
   const previewRef = useRef(null);
+  const { companyDetails } = useCompanyDetails();
+  const printValuesOnly = usePreference('skinTest_printValuesOnly');
+  const company = useMemo(
+    () => resolvePrintCompany(companyDetails),
+    [companyDetails]
+  );
 
   const content = useMemo(
-    () => (open && data ? generatePrintContent(data) : ''),
-    [open, data]
+    () => (open && data ? generatePrintContent(data, null, printValuesOnly, company) : ''),
+    [open, data, printValuesOnly, company]
   );
 
   useEffect(() => {
@@ -58,7 +67,7 @@ const PrintPreviewModal = ({ open, data, onClose }) => {
     if (printing) return;
     setPrinting(true);
     try {
-      await printData(data);
+      await printData(data, printValuesOnly, company);
     } catch (err) {
       console.error('Print from preview failed:', err);
     } finally {

@@ -2,6 +2,7 @@ const { ipcMain, shell, dialog } = require('electron');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const log = require('electron-log');
 
 const { state, getBackendBaseUrl } = require('./state');
@@ -46,6 +47,11 @@ function registerIpcHandlers() {
 
   ipcMain.handle('get-logo-path', () => {
     return getLogoPath();
+  });
+
+  ipcMain.handle('get-logo-url', () => {
+    const logoPath = getLogoPath();
+    return logoPath ? pathToFileURL(logoPath).href : '';
   });
 
   ipcMain.handle('get-company-details', () => {

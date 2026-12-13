@@ -10,6 +10,9 @@ import {
   FiUsers,
   FiDroplet,
 } from "react-icons/fi";
+import { DEFAULT_COMPANY_DETAILS } from "../../lib/companyBranding";
+
+export { DEFAULT_COMPANY_DETAILS };
 
 export const PAPER_SIZES_TOKEN = [
   { value: "80mm", label: "80mm Thermal (Receipt)" },
@@ -65,21 +68,6 @@ export const DEFAULT_SKIN_TEST_SETTINGS = {
   color: "color",
   copies: 1,
   silentMode: true,
-};
-
-export const DEFAULT_COMPANY_DETAILS = {
-  name: "",
-  tagline: "",
-  address: "",
-  city: "",
-  state: "",
-  pincode: "",
-  phone: "",
-  alternatePhone: "",
-  email: "",
-  website: "",
-  gstin: "",
-  logo: "",
 };
 
 export const COMPANY_FIELDS = [

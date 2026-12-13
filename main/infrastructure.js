@@ -20,6 +20,8 @@ const getSettingsFilePath = () => {
   return path.join(userDataPath, 'printer-settings.json');
 };
 
+const SPLASH_BRANDING_CACHE_VERSION = 2;
+
 const getSplashBrandingCachePath = () => path.join(app.getPath('userData'), 'splash-branding.json');
 
 const getJwtSecretPath = () => path.join(app.getPath('userData'), 'jwt-secret');
@@ -128,7 +130,17 @@ const readSplashBrandingCache = () => {
   try {
     const cachePath = getSplashBrandingCachePath();
     if (!fs.existsSync(cachePath)) return null;
-    return normalizeSplashBranding(JSON.parse(fs.readFileSync(cachePath, 'utf8')));
+    const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+    if (cached?.version !== SPLASH_BRANDING_CACHE_VERSION) {
+      log.info('Ignoring outdated splash branding cache.');
+      try {
+        fs.unlinkSync(cachePath);
+      } catch (deleteError) {
+        log.warn('Failed to delete outdated splash branding cache:', deleteError.message);
+      }
+      return null;
+    }
+    return normalizeSplashBranding(cached);
   } catch (error) {
     log.warn('Failed to read splash branding cache:', error);
     return null;
@@ -143,7 +155,10 @@ const writeSplashBrandingCache = (details) => {
       if (fs.existsSync(cachePath)) fs.unlinkSync(cachePath);
       return;
     }
-    fs.writeFileSync(cachePath, JSON.stringify(normalized), 'utf8');
+    fs.writeFileSync(cachePath, JSON.stringify({
+      version: SPLASH_BRANDING_CACHE_VERSION,
+      ...normalized,
+    }), 'utf8');
   } catch (error) {
     log.warn('Failed to write splash branding cache:', error);
   }

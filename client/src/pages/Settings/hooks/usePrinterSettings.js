@@ -5,9 +5,11 @@ import {
   DEFAULT_SKIN_TEST_SETTINGS,
 } from "../constants";
 import { buildTokenTestHtml, buildSkinTestTestHtml } from "../utils/printTemplates";
+import { useCompanyDetails } from "../../../context/CompanyDetailsContext";
 
 export const usePrinterSettings = ({ showMessage, openPreview }) => {
   const isElectronEnv = isElectron();
+  const { companyDetails } = useCompanyDetails();
   const [printers, setPrinters] = useState([]);
   const [loading, setLoading] = useState(false);
   const [tokenSettings, setTokenSettings] = useState(DEFAULT_TOKEN_SETTINGS);
@@ -100,12 +102,12 @@ export const usePrinterSettings = ({ showMessage, openPreview }) => {
   }, [isElectronEnv, skinTestSettings, showMessage]);
 
   const testTokenPrint = useCallback(() => {
-    openPreview(buildTokenTestHtml(), "Token Receipt Preview");
-  }, [openPreview]);
+    openPreview(buildTokenTestHtml(companyDetails), "Token Receipt Preview");
+  }, [openPreview, companyDetails]);
 
   const testSkinTestPrint = useCallback(() => {
-    openPreview(buildSkinTestTestHtml(), "Skin Test Certificate Preview (A4)");
-  }, [openPreview]);
+    openPreview(buildSkinTestTestHtml(companyDetails), "Skin Test Certificate Preview (A4)");
+  }, [openPreview, companyDetails]);
 
   return {
     isElectronEnv,

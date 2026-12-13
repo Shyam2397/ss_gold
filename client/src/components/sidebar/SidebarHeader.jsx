@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSidebar } from './SidebarProvider';
-import { useCompanyDetails, DEFAULT_BRANDING } from '../../context/CompanyDetailsContext';
+import { useCompanyDetails } from '../../context/CompanyDetailsContext';
+import { resolveCompanyBranding } from '../../lib/companyBranding';
 import { Icons } from './SidebarIcons';
 import { useAppearance } from '../../lib/appearance';
 
@@ -8,8 +9,7 @@ export const SidebarHeader = memo(({ isMobile = false }) => {
   const { open, setMobileOpen } = useSidebar();
   const { companyDetails } = useCompanyDetails();
   const { density } = useAppearance();
-  const companyName = (companyDetails?.name || '').trim() || DEFAULT_BRANDING.name;
-  const companyLogo = companyDetails?.logo || DEFAULT_BRANDING.logo;
+  const { name: companyName, logo: companyLogo } = resolveCompanyBranding(companyDetails);
   const textRef = useRef(null);
   const containerRef = useRef(null);
   const logoRef = useRef(null);

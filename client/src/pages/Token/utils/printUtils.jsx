@@ -1,4 +1,10 @@
 import loadImage from 'blueimp-load-image';
+import {
+  escapeHtml,
+  formatCompanyAddress,
+  formatCompanyPhone,
+  resolvePrintCompany,
+} from '../../../lib/companyBranding';
 
 export const preloadImages = (imagePaths) => {
   return Promise.all(
@@ -30,20 +36,6 @@ export const convertImageToBase64 = (imagePath) => {
   });
 };
 
-// The receipt is written into a same-origin window via document.write, so any
-// markup in a customer-supplied field (name, sample, amount) would execute with
-// access to the app. Everything interpolated into the template must go through
-// here first.
-const escapeHtml = (value) => {
-  if (value === null || value === undefined) return '';
-  return String(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-};
-
 const formatTimeToAMPM = (time24) => {
   if (!time24) return '';
   const [hours, minutes] = String(time24).split(':');
@@ -54,16 +46,19 @@ const formatTimeToAMPM = (time24) => {
   return `${hour12}:${minutes} ${ampm}`;
 };
 
-export const generatePrintContent = (tokenData, logoBase64) => {
+export const generatePrintContent = (tokenData, logoBase64, company) => {
   const { tokenNo, date, time, name, test, weight, sample, amount } = tokenData;
   const formattedTime = formatTimeToAMPM(time);
   const safeWeight = parseFloat(weight);
   const safeAmount = parseFloat(amount);
-  
+  const printCompany = resolvePrintCompany(company);
+  const companyAddress = formatCompanyAddress(printCompany);
+  const companyPhone = formatCompanyPhone(printCompany);
+
   return `
     <html>
       <head>
-        <title>Token Receipt - SS GOLD</title>
+        <title>${escapeHtml(`Token Receipt - ${printCompany.name}`)}</title>
         <meta charset="utf-8" />
         <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Allura&display=swap" rel="stylesheet">
         <style>
@@ -116,7 +111,7 @@ export const generatePrintContent = (tokenData, logoBase64) => {
             margin: 0;
             line-height: 1.2;
           }
-          .header-subtitle:nth-child(2) {
+          .header-subtitle.company-tagline {
             font-size: 14px;
             font-weight: bold;
           }
@@ -164,12 +159,12 @@ export const generatePrintContent = (tokenData, logoBase64) => {
         <div class="header">
           <div class="header-text">
             <div class="logo-container">
-              ${logoBase64 ? `<img src="${escapeHtml(logoBase64)}" alt="SS GOLD Logo" class="logo" />` : ''}
-              <h1 class="header-title">SS GOLD</h1>
+              ${logoBase64 ? `<img src="${escapeHtml(logoBase64)}" alt="${escapeHtml(`${printCompany.name} Logo`)}" class="logo" />` : ''}
+              <h1 class="header-title">${escapeHtml(printCompany.name)}</h1>
             </div>
-            <p class="header-subtitle">Computer X-ray Testing</p>
-            <p class="header-subtitle">59, Main Bazaar, Nilakottai - 624208</p>
-            <p class="header-subtitle">Ph.No: 8903225544</p>
+            ${printCompany.tagline ? `<p class="header-subtitle company-tagline">${escapeHtml(printCompany.tagline)}</p>` : ''}
+            ${companyAddress ? `<p class="header-subtitle">${escapeHtml(companyAddress)}</p>` : ''}
+            ${companyPhone ? `<p class="header-subtitle">${escapeHtml(companyPhone)}</p>` : ''}
           </div>        
         </div>
         <div class="date-time">

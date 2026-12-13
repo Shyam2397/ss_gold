@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FiClock, FiDollarSign, FiInbox, FiMonitor, FiPrinter, FiWifi } from 'react-icons/fi';
+import { useCompanyDetails } from '../../../context/CompanyDetailsContext';
+import { resolveCompanyBranding } from '../../../lib/companyBranding';
 import { cn } from '../../../lib/utils';
 
 const StatusItem = ({ icon: Icon, label, value, ok }) => (
@@ -27,6 +29,8 @@ const StatusItem = ({ icon: Icon, label, value, ok }) => (
 );
 
 const SystemStatusBar = ({ error, lastUpdated, samplesToday, hasGoldRate }) => {
+  const { companyDetails } = useCompanyDetails();
+  const companyName = resolveCompanyBranding(companyDetails).name;
   const [printer, setPrinter] = useState({ value: 'Checking…', ok: null });
 
   useEffect(() => {
@@ -78,7 +82,7 @@ const SystemStatusBar = ({ error, lastUpdated, samplesToday, hasGoldRate }) => {
         <StatusItem icon={FiClock} label="Last Synced" value={syncedLabel} ok={null} />
       </div>
       <div className="flex items-center justify-between border-t border-hairline px-4 py-2 text-xs text-muted">
-        <span>SS Gold · Gold Testing Centre</span>
+        <span>{companyName} · Gold Testing Centre</span>
         <span>Version v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '—'}</span>
       </div>
     </div>

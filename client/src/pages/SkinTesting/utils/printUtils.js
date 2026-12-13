@@ -1,5 +1,10 @@
 import { formatDateForDisplay, formatTimeForDisplay } from './validation';
-import logo from '../../../assets/logo.png';
+import {
+  escapeHtml,
+  formatCompanyAddress,
+  formatCompanyPhone,
+  resolvePrintCompany,
+} from '../../../lib/companyBranding';
 
 const preloadImage = (imgSrc) =>
   new Promise((resolve, reject) => {
@@ -32,35 +37,36 @@ const convertImageToBase64 = async (imgSrc) => {
   }
 };
 
-const base64LogoCache = { value: null, pending: null };
-const getBase64Logo = async (fallbackSrc) => {
-  if (base64LogoCache.value) return base64LogoCache.value;
-  if (base64LogoCache.pending) return base64LogoCache.pending;
-  base64LogoCache.pending = (async () => {
-    try {
-      const data = await convertImageToBase64(fallbackSrc);
-      base64LogoCache.value = data;
-      return data;
-    } finally {
-      base64LogoCache.pending = null;
-    }
-  })();
-  return base64LogoCache.pending;
+// Cache by source so a logo saved in Settings replaces the old one instead of
+// reusing the first decoded image for the rest of the session.
+const base64LogoCache = new Map();
+const getBase64Logo = async (logoSource) => {
+  if (!logoSource) return null;
+  if (base64LogoCache.has(logoSource)) {
+    return base64LogoCache.get(logoSource);
+  }
+
+  const pending = convertImageToBase64(logoSource);
+  base64LogoCache.set(logoSource, pending);
+  try {
+    const data = await pending;
+    base64LogoCache.set(logoSource, data);
+    return data;
+  } catch (error) {
+    base64LogoCache.delete(logoSource);
+    throw error;
+  }
 };
 
-// Customer-controlled text (name, sample, remarks) is interpolated into the
-// certificate markup below. Escaping it prevents a name or remark containing
-// "<", "&" or tags from corrupting the printed layout. Ampersand is replaced
-// first so already-escaped sequences are not double-escaped.
-const escapeHtml = (value) =>
-  String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-
-export const generatePrintContent = (data, logoSrc = logo, valuesOnly = false) => {
+export const generatePrintContent = (data, logoSrc = null, valuesOnly = false, company = null) => {
+  const printCompany = resolvePrintCompany(company);
+  const logoSource = logoSrc || printCompany.logo;
+  const companyHeading = printCompany.tagline || printCompany.name;
+  const companyAddress = formatCompanyAddress(printCompany);
+  const companyPhone = formatCompanyPhone(printCompany);
+  const companyDescription = [printCompany.name, printCompany.tagline, companyAddress, companyPhone]
+    .filter(Boolean)
+    .join(', ');
   const goldFineness = parseFloat(data.gold_fineness) || 0;
   const silverValue = parseFloat(data.silver) || 0;
   const useSilver = goldFineness === 0 && silverValue > 0;
@@ -121,7 +127,7 @@ export const generatePrintContent = (data, logoSrc = logo, valuesOnly = false) =
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>SS GOLD Print Layout</title>
+      <title>${escapeHtml(printCompany.name)} Print Layout</title>
       <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Allura&display=swap" rel="stylesheet">
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Allura&display=swap');
@@ -406,16 +412,16 @@ export const generatePrintContent = (data, logoSrc = logo, valuesOnly = false) =
       </style>
     </head>
     <body>
-      <div class="container" role="document" aria-label="SS Gold certificate layout">
+      <div class="container" role="document" aria-label="${escapeHtml(printCompany.name)} certificate layout">
         <header class="header">
-          <div class="logo" aria-label="SS Gold Logo">
-            <img src="${logoSrc}" alt="SS GOLD Logo" style="height: 78px;" />
-            <span style="${logoSpanStyle}">SS GOLD</span>
+          <div class="logo" aria-label="${escapeHtml(printCompany.name)} Logo">
+            <img src="${escapeHtml(logoSource)}" alt="${escapeHtml(printCompany.name)} Logo" style="height: 78px;" />
+            <span style="${logoSpanStyle}">${escapeHtml(printCompany.name)}</span>
           </div>
-          <div class="company-info" aria-label="Company details: Computer X-ray Testing, 59 Main Bazaar, Nilakottai 624208, Phone number 8903225544">
-            <p>Computer X-ray Testing</p>
-            <p>59, Main Bazaar, Nilakottai - 624 208</p>
-            <p>Ph.No : 8903225544</p>
+          <div class="company-info" aria-label="Company details: ${escapeHtml(companyDescription)}">
+            <p>${escapeHtml(companyHeading)}</p>
+            <p>${escapeHtml(companyAddress)}</p>
+            <p>${escapeHtml(companyPhone)}</p>
           </div>
         </header>
 
@@ -501,7 +507,7 @@ export const generatePrintContent = (data, logoSrc = logo, valuesOnly = false) =
           <div>REMARKS</div>
           <div>${data.remarks ? escapeHtml(data.remarks.charAt(0).toUpperCase() + data.remarks.slice(1)) : '-'}</div>
           <div>Authorized By</div>
-          <div>SS GOLD</div>
+          <div>${escapeHtml(printCompany.name)}</div>
         </section>
 
         <footer class="footer-message" aria-label="Thank you message">
@@ -530,19 +536,22 @@ export const generatePrintContent = (data, logoSrc = logo, valuesOnly = false) =
  *
  * @param {object}  data        - Skin-test record data object
  * @param {boolean} valuesOnly  - When true, hides labels and shows only values
+ * @param {object}  company     - Saved company details snapshot
  */
-export const printData = async (data, valuesOnly = false) => {
+export const printData = async (data, valuesOnly = false, company = null) => {
   const isElectronEnv =
     typeof window !== 'undefined' &&
     window.electron &&
     window.electron.isElectron;
 
+  const printCompany = resolvePrintCompany(company);
+
   // Always resolve the logo to base64 in Electron so the hidden render window
   // can display it without cross-origin restrictions.
-  const logoSrc = isElectronEnv ? await getBase64Logo(logo) : logo;
+  const logoSrc = isElectronEnv ? await getBase64Logo(printCompany.logo) : printCompany.logo;
 
   // Build the full HTML certificate string (unchanged core logic)
-  const content = generatePrintContent(data, logoSrc, valuesOnly);
+  const content = generatePrintContent(data, logoSrc, valuesOnly, printCompany);
 
   // ── Electron path: silent PDF-based print ──────────────────────────────────
   if (isElectronEnv && typeof window.electron.silentPrintSkinTest === 'function') {

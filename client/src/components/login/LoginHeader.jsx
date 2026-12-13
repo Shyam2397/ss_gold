@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { useCompanyDetails, DEFAULT_BRANDING } from '../../context/CompanyDetailsContext';
+import { useCompanyDetails } from '../../context/CompanyDetailsContext';
+import { resolveCompanyBranding } from '../../lib/companyBranding';
 
 const MIN_FONT = 16;
 
@@ -10,8 +11,7 @@ const maxFontForViewport = () => {
 
 const LoginHeader = () => {
   const { companyDetails } = useCompanyDetails();
-  const companyName = (companyDetails?.name || '').trim() || DEFAULT_BRANDING.name;
-  const companyLogo = companyDetails?.logo || DEFAULT_BRANDING.logo;
+  const { name: companyName, logo: companyLogo } = resolveCompanyBranding(companyDetails);
 
   const containerRef = useRef(null);
   const textRef = useRef(null);

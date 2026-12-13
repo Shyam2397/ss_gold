@@ -21,6 +21,8 @@ import { useSkinTest } from './hooks/useSkinTest';
 import { initialFormData } from './constants/initialState';
 import { printData } from './utils/printUtils';
 import { getPreference, setPreference, usePreference } from '../../lib/preferences';
+import { useCompanyDetails } from '../../context/CompanyDetailsContext';
+import { resolvePrintCompany } from '../../lib/companyBranding';
 
 // Fuzzy search helper function
 const fuzzySearch = (query, text) => {
@@ -78,6 +80,7 @@ const SkinTesting = () => {
     handleReset,
     loadSkinTests,
   } = useSkinTest();
+  const { companyDetails } = useCompanyDetails();
   const [deleteConfirmation, setDeleteConfirmation] = useState({
     isOpen: false,
     itemId: null
@@ -195,9 +198,10 @@ const SkinTesting = () => {
     if (savingAndPrintingRef.current) return;
     savingAndPrintingRef.current = true;
     try {
+      const company = resolvePrintCompany(companyDetails);
       const { ok, data } = await saveForm();
       if (ok) {
-        await printData(data, printValuesOnly);
+        await printData(data, printValuesOnly, company);
       }
     } catch (err) {
       // printData already logs its own failures; never surface a raw print
@@ -206,7 +210,7 @@ const SkinTesting = () => {
     } finally {
       savingAndPrintingRef.current = false;
     }
-  }, [saveForm, printValuesOnly]);
+  }, [saveForm, printValuesOnly, companyDetails]);
 
   // Print Only: renders the certificate from the form exactly as it stands, with
   // no save. Nothing is written and the form is left untouched, so the operator
@@ -225,7 +229,8 @@ const SkinTesting = () => {
       // even if a field is edited while the logo is still resolving. printData
       // is reached before any await so its pop-up is still inside the click's
       // user activation - the popup blocker would otherwise reject it.
-      await printData({ ...formData }, printValuesOnly);
+      const company = resolvePrintCompany(companyDetails);
+      await printData({ ...formData }, printValuesOnly, company);
     } catch (err) {
       // printData already logs its own failures; never surface a raw print
       // error over the form.
@@ -234,7 +239,7 @@ const SkinTesting = () => {
       printingOnlyRef.current = false;
       setIsPrintOnlyBusy(false);
     }
-  }, [formData, printValuesOnly]);
+  }, [formData, printValuesOnly, companyDetails]);
 
   // Same behaviour as the Token page: clicking empty space hands focus back to
   // the Token No field. Clicks on other controls (inputs, buttons, links,

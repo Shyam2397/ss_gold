@@ -16,7 +16,8 @@ import {
   FiClipboard
 } from "react-icons/fi";
 import { BsReceipt } from "react-icons/bs";
-import logoPath from '../../assets/logo.png';
+import { useCompanyDetails } from '../../context/CompanyDetailsContext';
+import { resolvePrintCompany } from '../../lib/companyBranding';
 
 // Components - using dynamic imports for better code splitting
 import {
@@ -41,26 +42,29 @@ import { tokenReducer, initialState } from './reducers/tokenReducer';
 const TEST_OPTIONS = ["Skin Testing", "Photo Testing"];
 
 // A logo failure must never block saving/printing - fall back to printing without it
-const preparePrintLogo = async () => {
+const preparePrintLogo = async (logoSource) => {
+  if (!logoSource) return null;
   try {
-    await preloadImages([logoPath]);
-    return await convertImageToBase64(logoPath);
+    await preloadImages([logoSource]);
+    return await convertImageToBase64(logoSource);
   } catch (err) {
     console.error('Logo could not be prepared, printing without it:', err);
     return null;
   }
 };
 
-// The logo never changes, so decode it once per session instead of on every
-// print. `null` = not resolved yet, `false` = unavailable.
-let printLogoCache = null;
-const getPrintLogo = () => {
-  if (printLogoCache !== null) {
-    return Promise.resolve(printLogoCache || null);
+// Cache by source so a logo saved in Settings replaces the old one instead of
+// reusing the first decoded image for the rest of the session.
+const printLogoCache = new Map();
+const getPrintLogo = (logoSource) => {
+  if (!logoSource) return Promise.resolve(null);
+  if (printLogoCache.has(logoSource)) {
+    return Promise.resolve(printLogoCache.get(logoSource));
   }
-  return preparePrintLogo().then((base64) => {
-    printLogoCache = base64 || false;
-    return base64 || null;
+  return preparePrintLogo(logoSource).then((base64) => {
+    const resolved = base64 || null;
+    printLogoCache.set(logoSource, resolved);
+    return resolved;
   });
 };
 
@@ -121,6 +125,7 @@ const printReceipt = async (printContent, printWindow) => {
 
 const TokenPage = () => {
   const [state, dispatch] = useReducer(tokenReducer, initialState);
+  const { companyDetails } = useCompanyDetails();
   // Print-only has no save step, so it gets its own flag rather than sharing the
   // reducer's isBusy, whose label reads "Saving & Printing...".
   const [isPrintOnlyBusy, setIsPrintOnlyBusy] = useState(false);
@@ -486,6 +491,7 @@ const TokenPage = () => {
     if (!validateForm()) return;
 
     const tokenData = getTokenData();
+    const company = resolvePrintCompany(companyDetails);
 
     // The print window has to be opened synchronously, while we still hold the
     // user activation. Any await before window.open() lets the popup blocker
@@ -508,8 +514,8 @@ const TokenPage = () => {
     try {
       // Save and logo decoding run in parallel - neither has to wait for the
       // other, and the receipt only needs both to be ready before printing.
-      const [, saveResult] = await Promise.all([
-        getPrintLogo(),
+      const [printLogo, saveResult] = await Promise.all([
+        getPrintLogo(company.logo),
         saveToken(tokenData, state.editMode ? state.editId : null)
       ]);
       saved = !!saveResult;
@@ -524,7 +530,7 @@ const TokenPage = () => {
       // refetch interval keep the list fresh, so nothing is refetched here.
       resetAfterSave();
 
-      const printContent = generatePrintContent(tokenData, await getPrintLogo());
+      const printContent = generatePrintContent(tokenData, printLogo, company);
 
       if (isElectronEnv) {
         dispatch({ type: 'SET_FIELD', field: 'success', value: 'Sending to printer...' });
@@ -550,7 +556,7 @@ const TokenPage = () => {
       isBusyRef.current = false;
       dispatch({ type: 'SET_FIELD', field: 'isBusy', value: false });
     }
-  }, [getTokenData, state.editMode, state.editId, validateForm, saveToken, resetAfterSave]);
+  }, [getTokenData, companyDetails, state.editMode, state.editId, validateForm, saveToken, resetAfterSave]);
 
   // Prints the current form without persisting it. The token number is not
   // consumed and the form is left untouched, so the operator can reprint a
@@ -560,6 +566,7 @@ const TokenPage = () => {
     if (!validateForm()) return;
 
     const tokenData = getTokenData();
+    const company = resolvePrintCompany(companyDetails);
 
     // Same synchronous open as handlePrint - the popup blocker only honours the
     // user activation that is still live at the click.
@@ -581,7 +588,8 @@ const TokenPage = () => {
     setIsPrintOnlyBusy(true);
 
     try {
-      const printContent = generatePrintContent(tokenData, await getPrintLogo());
+      const printLogo = await getPrintLogo(company.logo);
+      const printContent = generatePrintContent(tokenData, printLogo, company);
 
       if (isElectronEnv) {
         dispatch({ type: 'SET_FIELD', field: 'success', value: 'Sending to printer...' });
@@ -607,7 +615,7 @@ const TokenPage = () => {
       isBusyRef.current = false;
       setIsPrintOnlyBusy(false);
     }
-  }, [getTokenData, validateForm]);
+  }, [getTokenData, companyDetails, validateForm]);
 
   // The filter itself, kept out of the debounce so the effect below can
   // re-apply an active query synchronously when the token list changes.
