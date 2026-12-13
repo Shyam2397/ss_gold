@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState, Suspense, lazy } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, Suspense, lazy } from 'react';
 import { usePhotoTestingState } from './hooks/usePhotoTestingState';
+import { useCompanyDetails } from '../../context/CompanyDetailsContext';
+import { resolvePrintCompany } from '../../lib/companyBranding';
 import { useTokenSearch } from './hooks/useTokenSearch';
 import { useProgressiveLoading } from './hooks/useComponentLoader';
 import {
@@ -109,6 +111,8 @@ const PHOTO_SCALE_STEP = 0.1;
 const PhotoTesting = () => {
   const [state, dispatch] = usePhotoTestingState();
   const { tokenNo, formData } = state;
+  const { companyDetails } = useCompanyDetails();
+  const printCompany = useMemo(() => resolvePrintCompany(companyDetails), [companyDetails]);
   const [photoScale, setPhotoScale] = useState(1);
   const [editorOpen, setEditorOpen] = useState(false);
   const [pvcOpen, setPvcOpen] = useState(false);
@@ -323,7 +327,7 @@ const PhotoTesting = () => {
         spot,
       };
 
-      printPhotoData(printData);
+      printPhotoData(printData, printCompany);
     } catch (error) {
       console.error('Error preparing print data:', error);
       alert('Error preparing print data. Please try again.');
@@ -335,6 +339,7 @@ const PhotoTesting = () => {
     photoScale,
     arrows,
     focusTokenInput,
+    printCompany,
     magnifier.enabled,
     magnifier.selection,
     magnifier.image,

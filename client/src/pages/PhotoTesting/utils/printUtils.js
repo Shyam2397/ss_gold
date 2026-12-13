@@ -1,14 +1,26 @@
-import logo from '../../../assets/logo.png';
+import {
+  escapeHtml,
+  formatCompanyAddress,
+  resolvePrintCompany,
+} from '../../../lib/companyBranding';
 import { ARROW_W, ARROW_H, ARROW_VIEWBOX, ARROW_COLOR, ARROW_PATH } from './arrowGeometry';
 import { magnifierToDataURL, mapArrowsToImage } from '../components/JewelleryMagnifier/magnifierRender';
 
-export const printPhotoData = (formData) => {
+export const printPhotoData = (formData, company = null) => {
   const printWindow = window.open('', '_blank', 'width=900,height=700,left=100,top=100');
 
   if (!printWindow) {
     alert('Unable to open the print window. Please allow pop-ups for this app and try again.');
     return;
   }
+
+  const printCompany = resolvePrintCompany(company);
+  const companyAddress = formatCompanyAddress(printCompany);
+  const printDate = formData.date
+    ? new Date(formData.date)
+        .toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' })
+        .replace(/\//g, '-')
+    : 'N/A';
 
   // Red pointer arrows overlaid on the sample photo (positions are fractions
   // of the photo area, matching the on-screen preview).
@@ -64,7 +76,7 @@ export const printPhotoData = (formData) => {
     <html>
       <head>
         <meta charset="UTF-8" />
-        <title>SS GOLD - Print</title>
+        <title>${escapeHtml(`${printCompany.name} - Print`)}</title>
         <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Allura&display=swap" rel="stylesheet">
         <style>
         @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Allura&display=swap');
@@ -380,27 +392,23 @@ export const printPhotoData = (formData) => {
             <div class="photo-wrapper">
               <div class="left-wrapper">
                 <div class="header">
-                  <img src="${logo}" alt="Logo" />
+                  <img src="${escapeHtml(printCompany.logo)}" alt="${escapeHtml(`${printCompany.name} Logo`)}" />
                   <div>
-                    <h1>SS GOLD</h1>
-                    <h2>Computer X-ray Testing</h2>
+                    <h1>${escapeHtml(printCompany.name)}</h1>
+                    ${printCompany.tagline ? `<h2>${escapeHtml(printCompany.tagline)}</h2>` : ''}
                   </div>
                 </div>
 
                 <div class="address">
-                  <p>59, Main Bazaar, Nilakottai - 624 208</p>
+                  ${companyAddress ? `<p>${escapeHtml(companyAddress)}</p>` : ''}
                 </div>
 
                 <div class="form-fields">
-                  <div class="f-field"><span>Token No</span> <span> : </span> <span>${formData.tokenNo || 'N/A'}</span></div>
-                  <div class="f-field"><span>Date</span> <span> : </span> <span>${formData.date ? new Date(formData.date).toLocaleDateString('en-GB', {
-                    day: '2-digit',
-                    month: '2-digit',
-                    year: '2-digit'
-                  }).replace(/\//g, '-') : 'N/A'}</span></div>
+                  <div class="f-field"><span>Token No</span> <span> : </span> <span>${escapeHtml(formData.tokenNo || 'N/A')}</span></div>
+                  <div class="f-field"><span>Date</span> <span> : </span> <span>${escapeHtml(printDate)}</span></div>
                 </div>
-                <div class="field"><span>Name</span> <span> : </span> <span>${formData.name || 'N/A'}</span></div>
-                <div class="field"><span>Sample</span> <span> : </span> <span>${formData.sample || 'N/A'}</span></div>
+                <div class="field"><span>Name</span> <span> : </span> <span>${escapeHtml(formData.name || 'N/A')}</span></div>
+                <div class="field"><span>Sample</span> <span> : </span> <span>${escapeHtml(formData.sample || 'N/A')}</span></div>
                 <div class="field"><span>Weight</span> <span> : </span> <span>${formData.weight != null && String(formData.weight).trim() !== '' && !Number.isNaN(parseFloat(formData.weight)) ? parseFloat(formData.weight).toFixed(3) : '-'}</span></div>
 
                 <table class="results-table">
@@ -409,24 +417,24 @@ export const printPhotoData = (formData) => {
                 </thead>
                 <tbody>
                   <tr>
-                    <td>${formData.goldFineness || '0.00'}</td>
-                    <td>${formData.karat || '0.00'}</td>
+                    <td>${escapeHtml(formData.goldFineness || '0.00')}</td>
+                    <td>${escapeHtml(formData.karat || '0.00')}</td>
                   </tr>
                 </tbody>
               </table>
 
               <div class="additional-result">
                 <div class="additional-columns">
-                  <div class="field"><span>Silver</span> <span> : </span> <span>${formData.silver || '-'}</span></div>
+                  <div class="field"><span>Silver</span> <span> : </span> <span>${escapeHtml(formData.silver || '-')}</span></div>
                   <div></div>
                 </div>
                 <div class="additional-columns">
-                  <div class="field"><span>Copper</span> <span> : </span> <span>${formData.copper || '-'}</span></div>
-                  <div class="field"><span>Cadmium</span> <span> : </span> <span>${formData.cadmium || '-'}</span></div>
+                  <div class="field"><span>Copper</span> <span> : </span> <span>${escapeHtml(formData.copper || '-')}</span></div>
+                  <div class="field"><span>Cadmium</span> <span> : </span> <span>${escapeHtml(formData.cadmium || '-')}</span></div>
                 </div>
                 <div class="additional-columns">
-                  <div class="field"><span>Zinc</span> <span> : </span> <span>${formData.zinc || '-'}</span></div>
-                  <div class="field"><span>Remark</span> <span> : </span> <span class="remark">${formData.remarks || '-'}</span></div>
+                  <div class="field"><span>Zinc</span> <span> : </span> <span>${escapeHtml(formData.zinc || '-')}</span></div>
+                  <div class="field"><span>Remark</span> <span> : </span> <span class="remark">${escapeHtml(formData.remarks || '-')}</span></div>
                 </div>
               </div>
 

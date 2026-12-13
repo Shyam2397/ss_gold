@@ -35,10 +35,9 @@ export const PVC_HEADER = {
     size: 80,
     color: PVC_COLORS.company,
     gradient: ['#D6A406', '#FFD700', '#D6A406'],
-    text: 'SS GOLD',
   },
-  subtitle: { left: 51, top: 8, size: 38, color: PVC_COLORS.subtitle, text: 'Computer X-ray Testing' },
-  address: { left: 17, top: 15, size: 29, color: PVC_COLORS.address, text: '59, Main Bazaar, Nilakottai - 624 208' },
+  subtitle: { left: 51, top: 8, size: 38, color: PVC_COLORS.subtitle },
+  address: { left: 17, top: 15, size: 29, color: PVC_COLORS.address },
 };  
 
 // ── LEFT (data rows) ──────────────────────────────────────────────────────

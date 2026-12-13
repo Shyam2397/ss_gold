@@ -1,4 +1,7 @@
-import logoUrl from '../../../../assets/logo.png';
+import {
+  formatCompanyAddress,
+  resolvePrintCompany,
+} from '../../../../lib/companyBranding';
 import { PVC_W, PVC_H, PVC_HEADER, PVC_LEFT, PVC_PHOTO, pctToPx } from './pvcLayout';
 import { formatDate, formatWeight, getXrfText } from './pvcFormat';
 
@@ -19,8 +22,9 @@ function loadImage(src) {
 }
 
 // ── HEADER (logo · company · subtitle · address) ──────────────────────────
-function renderHeader(ctx, logoImg) {
+function renderHeader(ctx, logoImg, company) {
   const L = PVC_HEADER;
+  const companyAddress = formatCompanyAddress(company);
 
   if (logoImg) {
     const logo = pctToPx(L.logo.left, L.logo.top);
@@ -37,21 +41,25 @@ function renderHeader(ctx, logoImg) {
   // Company name uses the same horizontal gold gradient as the Photo Testing header.
   const companyPos = pctToPx(L.company.left, L.company.top);
   ctx.font = `700 ${L.company.size}px Poppins, sans-serif`;
-  const companyW = ctx.measureText(L.company.text).width;
+  const companyW = ctx.measureText(company.name).width;
   const companyGradient = ctx.createLinearGradient(companyPos.x, 0, companyPos.x + companyW, 0);
   companyGradient.addColorStop(0, L.company.gradient[0]);
   companyGradient.addColorStop(0.5, L.company.gradient[1]);
   companyGradient.addColorStop(1, L.company.gradient[2]);
   ctx.fillStyle = companyGradient;
-  ctx.fillText(L.company.text, companyPos.x, companyPos.y);
+  ctx.fillText(company.name, companyPos.x, companyPos.y);
 
-  ctx.fillStyle = L.subtitle.color;
-  ctx.font = `700 ${L.subtitle.size}px Poppins, sans-serif`;
-  ctx.fillText(L.subtitle.text, pctToPx(L.subtitle.left, L.subtitle.top).x, pctToPx(L.subtitle.left, L.subtitle.top).y);
+  if (company.tagline) {
+    ctx.fillStyle = L.subtitle.color;
+    ctx.font = `700 ${L.subtitle.size}px Poppins, sans-serif`;
+    ctx.fillText(company.tagline, pctToPx(L.subtitle.left, L.subtitle.top).x, pctToPx(L.subtitle.left, L.subtitle.top).y);
+  }
 
-  ctx.fillStyle = L.address.color;
-  ctx.font = `700 ${L.address.size}px Poppins, sans-serif`;
-  ctx.fillText(L.address.text, pctToPx(L.address.left, L.address.top).x, pctToPx(L.address.left, L.address.top).y);
+  if (companyAddress) {
+    ctx.fillStyle = L.address.color;
+    ctx.font = `700 ${L.address.size}px Poppins, sans-serif`;
+    ctx.fillText(companyAddress, pctToPx(L.address.left, L.address.top).x, pctToPx(L.address.left, L.address.top).y);
+  }
 }
 
 // ── LEFT (data rows) ──────────────────────────────────────────────────────
@@ -150,7 +158,8 @@ async function renderPhoto(ctx, formData, photoDataUrl, photoTransform) {
  * Render full PVC card (matches reference layout) to JPEG blob.
  * Logical layout is 1016×638; exported at EXPORT_SCALE for print quality.
  */
-export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform) {
+export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform, company = null) {
+  const printCompany = resolvePrintCompany(company);
   const canvas = document.createElement('canvas');
   canvas.width = PVC_W * EXPORT_SCALE;
   canvas.height = PVC_H * EXPORT_SCALE;
@@ -186,12 +195,12 @@ export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform
 
   let logoImg = null;
   try {
-    logoImg = await loadImage(logoUrl);
+    logoImg = await loadImage(printCompany.logo);
   } catch {
     logoImg = null;
   }
 
-  renderHeader(ctx, logoImg);
+  renderHeader(ctx, logoImg, printCompany);
   renderLeftDetails(ctx, formData);
   await renderPhoto(ctx, formData, photoDataUrl, photoTransform);
 

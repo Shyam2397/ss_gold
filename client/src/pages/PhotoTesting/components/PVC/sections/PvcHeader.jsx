@@ -1,16 +1,17 @@
-import logo from '../../../../../assets/logo.png';
+import { formatCompanyAddress } from '../../../../../lib/companyBranding';
 import { PVC_HEADER } from '../pvcLayout';
 
 // HEADER area: logo · company name · subtitle · address
-export default function PvcHeader({ scale }) {
+export default function PvcHeader({ scale, company }) {
   const L = PVC_HEADER;
   const fsz = (n) => `${Math.max(6, n * scale)}px`;
+  const companyAddress = formatCompanyAddress(company);
 
   return (
     <>
       <img
-        src={logo}
-        alt="SS GOLD"
+        src={company.logo}
+        alt={company.name}
         className="absolute object-contain object-left-top"
         style={{
           left: `${L.logo.left}%`,
@@ -32,20 +33,24 @@ export default function PvcHeader({ scale }) {
           color: 'transparent',
         }}
       >
-        {L.company.text}
+        {company.name}
       </div>
-      <div
-        className="absolute font-bold"
-        style={{ left: `${L.subtitle.left}%`, top: `${L.subtitle.top}%`, color: L.subtitle.color, fontSize: fsz(L.subtitle.size) }}
-      >
-        {L.subtitle.text}
-      </div>
-      <div
-        className="absolute font-bold"
-        style={{ left: `${L.address.left}%`, top: `${L.address.top}%`, color: L.address.color, fontSize: fsz(L.address.size) }}
-      >
-        {L.address.text}
-      </div>
+      {company.tagline ? (
+        <div
+          className="absolute font-bold"
+          style={{ left: `${L.subtitle.left}%`, top: `${L.subtitle.top}%`, color: L.subtitle.color, fontSize: fsz(L.subtitle.size) }}
+        >
+          {company.tagline}
+        </div>
+      ) : null}
+      {companyAddress ? (
+        <div
+          className="absolute font-bold"
+          style={{ left: `${L.address.left}%`, top: `${L.address.top}%`, color: L.address.color, fontSize: fsz(L.address.size) }}
+        >
+          {companyAddress}
+        </div>
+      ) : null}
     </>
   );
 }

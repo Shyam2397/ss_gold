@@ -1,3 +1,6 @@
+import { useCompanyDetails } from '../../../context/CompanyDetailsContext';
+import { formatCompanyAddress, resolvePrintCompany } from '../../../lib/companyBranding';
+
 const formatDate = (dateString) => {
   if (!dateString) return 'N/A';
   return new Date(dateString).toLocaleDateString('en-GB', {
@@ -16,11 +19,16 @@ const formatValue = (value, isWeight = false) => {
   return value;
 };
 
-const TestResultForm = ({ formData }) => (
+const TestResultForm = ({ formData }) => {
+  const { companyDetails } = useCompanyDetails();
+  const company = resolvePrintCompany(companyDetails);
+  const companyAddress = formatCompanyAddress(company);
+
+  return (
   <>
     {/* Address */}
     <div className="text-green-600 font-medium text-[11px]">
-      <p>59, Main Bazaar, Nilakottai - 624 208</p>
+      {companyAddress ? <p>{companyAddress}</p> : null}
     </div>
 
     {/* Form Fields */}
@@ -123,6 +131,7 @@ const TestResultForm = ({ formData }) => (
       </div>
     </div>
   </>
-);
+  );
+};
 
 export default TestResultForm;

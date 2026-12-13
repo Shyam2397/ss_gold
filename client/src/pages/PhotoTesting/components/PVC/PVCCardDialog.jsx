@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FiX, FiZoomIn, FiZoomOut, FiRefreshCw, FiMaximize2, FiDownload } from 'react-icons/fi';
+import { useCompanyDetails } from '../../../../context/CompanyDetailsContext';
+import { resolvePrintCompany } from '../../../../lib/companyBranding';
 import { PVC_W, PVC_H, PVC_ASPECT, PVC_FONT } from './pvcLayout';
 import { getXrfText } from './pvcFormat';
 import { renderPvcCardToBlob } from './pvcCardRender';
@@ -15,6 +17,8 @@ export default function PVCCardDialog({ open, photoUrl, formData, onClose }) {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState(null);
+  const { companyDetails } = useCompanyDetails();
+  const printCompany = useMemo(() => resolvePrintCompany(companyDetails), [companyDetails]);
   const dragRef = useRef(null);
   const previewRef = useRef(null);
   const [previewSize, setPreviewSize] = useState({ w: 0, h: 0 });
@@ -77,7 +81,7 @@ export default function PVCCardDialog({ open, photoUrl, formData, onClose }) {
         userScale,
         panX: exportPanX,
         panY: exportPanY,
-      });
+      }, printCompany);
       const tokenNo = String(formData?.tokenNo || formData?.token_no || '').trim();
       const safeToken = tokenNo.replace(/[\\/:*?"<>|]/g, '-');
       const fileName = safeToken ? `pvc-${safeToken}.jpg` : 'pvc-card-86x54.jpg';
@@ -105,7 +109,7 @@ export default function PVCCardDialog({ open, photoUrl, formData, onClose }) {
     } finally {
       setExporting(false);
     }
-  }, [photoUrl, formData, userScale, pan, previewSize]);
+  }, [photoUrl, formData, userScale, pan, previewSize, printCompany]);
 
   if (!open) return null;
   const fd = formData || {};
@@ -147,7 +151,7 @@ export default function PVCCardDialog({ open, photoUrl, formData, onClose }) {
             >
               {/* Card is composed of the three working areas */}
               <div className="absolute inset-0" style={{ fontFamily: PVC_FONT }}>
-                <PvcHeader scale={cardScale} />
+                <PvcHeader scale={cardScale} company={printCompany} />
                 <PvcLeftDetails formData={fd} scale={cardScale} />
                 <PvcPhoto
                   photoUrl={photoUrl}
