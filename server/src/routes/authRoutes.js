@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { login, createUser, getProfile, changePassword } = require('../controllers/authController');
+const { login, getProfile, changePassword } = require('../controllers/authController');
 const { checkDatabaseConnection, listUsers } = require('../utils/dbUtils');
 const { handleDatabaseError } = require('../middleware/errorHandler');
 const { validateLogin, validateChangePassword } = require('../middleware/validation');
@@ -12,15 +12,6 @@ router.post('/login', validateLogin, async (req, res) => {
     await login(req, res);
   } catch (err) {
     handleDatabaseError(err, res, 'Login failed');
-  }
-});
-
-// Create user route (for development/testing)
-router.post('/register', validateLogin, async (req, res) => {
-  try {
-    await createUser(req, res);
-  } catch (err) {
-    handleDatabaseError(err, res, 'User registration failed');
   }
 });
 

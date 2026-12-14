@@ -95,57 +95,6 @@ const login = async (req, res) => {
   }
 };
 
-// Create a new user (for development/testing)
-const createUser = async (req, res) => {
-  try {
-    const { username, password } = req.body;
-
-    // Validate input
-    if (!username || !password) {
-      return res.status(400).json({
-        success: false,
-        error: 'Username and password are required'
-      });
-    }
-
-    // Check if user already exists
-    const existingUser = await pool.query(
-      "SELECT * FROM users WHERE username = $1",
-      [username]
-    );
-
-    if (existingUser.rows.length > 0) {
-      return res.status(400).json({
-        success: false,
-        error: 'Username already exists'
-      });
-    }
-
-    // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    // Insert new user
-    const result = await pool.query(
-      "INSERT INTO users (username, password) VALUES ($1, $2) RETURNING id, username",
-      [username, hashedPassword]
-    );
-
-    res.status(201).json({
-      success: true,
-      message: 'User created successfully',
-      user: {
-        id: result.rows[0].id,
-        username: result.rows[0].username
-      }
-    });
-
-  } catch (err) {
-    console.error('Create user error:', err);
-    handleDatabaseError(err, res, 'Failed to create user');
-  }
-};
-
 // Return the account details of the currently logged in user
 const getProfile = async (req, res) => {
   try {
@@ -245,7 +194,6 @@ const changePassword = async (req, res) => {
 
 module.exports = {
   login,
-  createUser,
   getProfile,
   changePassword
 };

@@ -53,5 +53,8 @@ pool.on('error', (err) => {
 
 module.exports = {
   pool,
-  ensureConnection
+  ensureConnection,
+  // Connection settings (no secrets beyond the already-env-sourced password),
+  // exported for the migration runner's pg_dump/pg_restore maintenance work.
+  config: defaultConfig
 };

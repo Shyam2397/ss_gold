@@ -1,39 +1,8 @@
 const { pool } = require('../config/database');
 const { handleDatabaseError } = require('../middleware/errorHandler');
 
-// Add payment status column if it doesn't exist
-const initializeTable = async () => {
-  try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS tokens (
-        id SERIAL PRIMARY KEY,
-        token_no VARCHAR(50) UNIQUE NOT NULL,
-        date DATE,
-        time TIME,
-        code VARCHAR(50),
-        name VARCHAR(100),
-        test VARCHAR(100),
-        weight DECIMAL(10, 2),
-        sample VARCHAR(100),
-        amount DECIMAL(10, 2),
-        is_paid INTEGER DEFAULT 0
-      );
-    `);
-  } catch (err) {
-    console.error('Error initializing tokens table:', err);
-    throw err;
-  }
-};
-
-// Initialize table but don't block module loading
-(async () => {
-  try {
-    await initializeTable();
-  } catch (err) {
-    console.error('Failed to initialize tokens table:', err);
-    // Don't throw here, let the application continue
-  }
-})();
+// The tokens table is created centrally by createTokensTable() in
+// models/tables.js via initializeTables() - no table creation at module load.
 
 const getAllTokens = async (req, res) => {
   const { from_date, to_date } = req.query;

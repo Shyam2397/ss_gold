@@ -132,6 +132,7 @@ async function startServers() {
             env: {
               ...process.env,
               PORT: state.backendPort,
+              SSG_BACKUP_DIR: path.join(app.getPath('userData'), 'db-backups'),
               ...(jwtSecret ? { JWT_SECRET: jwtSecret } : {}),
             },
           });
@@ -226,6 +227,7 @@ async function startServers() {
         env: {
           ...process.env,
           PORT: state.backendPort,
+          SSG_BACKUP_DIR: path.join(app.getPath('userData'), 'db-backups'),
           NODE_ENV: 'production',
           ...(jwtSecret ? { JWT_SECRET: jwtSecret } : {}),
           ...(app.isPackaged ? { ELECTRON_RUN_AS_NODE: '1' } : {}),

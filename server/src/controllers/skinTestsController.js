@@ -1,6 +1,5 @@
 const { pool } = require('../config/database');
 const { handleDatabaseError } = require('../middleware/errorHandler');
-const { resetSkinTestsTable } = require('../models/tables');
 
 const getAllSkinTests = async (req, res) => {
   try {
@@ -319,15 +318,6 @@ const getPhoneNumbersByCodes = async (req, res) => {
   }
 };
 
-const resetSkinTests = async (req, res) => {
-  try {
-    await resetSkinTestsTable();
-    res.json({ message: "Skin tests table has been reset" });
-  } catch (err) {
-    return handleDatabaseError(err, res, "Failed to reset skin tests table");
-  }
-};
-
 module.exports = {
   getAllSkinTests,
   getSkinTestByTokenNo,
@@ -335,6 +325,5 @@ module.exports = {
   updateSkinTest,
   deleteSkinTest,
   getPhoneNumberByCode,
-  getPhoneNumbersByCodes,
-  resetSkinTests
+  getPhoneNumbersByCodes
 };

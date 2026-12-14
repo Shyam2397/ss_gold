@@ -7,8 +7,7 @@ const {
   updateSkinTest,
   deleteSkinTest,
   getPhoneNumberByCode,
-  getPhoneNumbersByCodes,
-  resetSkinTests
+  getPhoneNumbersByCodes
 } = require('../controllers/skinTestsController');
 const { validateSkinTest } = require('../middleware/validation');
 const { handleDatabaseError } = require('../middleware/errorHandler');
@@ -61,14 +60,6 @@ router.post('/', validateSkinTest, async (req, res) => {
     await createSkinTest(req, res);
   } catch (err) {
     handleDatabaseError(err, res, 'Failed to create skin test');
-  }
-});
-
-router.post('/reset', async (req, res) => {
-  try {
-    await resetSkinTests(req, res);
-  } catch (err) {
-    handleDatabaseError(err, res, 'Failed to reset skin tests');
   }
 });
 

@@ -12,3 +12,6 @@ dist
 
 # Environment secrets must never be committed or shipped
 .env
+
+# Pre-migration database backups (dev fallback location) contain customer data
+server/db-backups/

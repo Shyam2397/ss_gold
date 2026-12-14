@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
-const { initializeTables } = require('./models/tables');
+const { runMigrations } = require('./models/migrations');
 const { pool } = require('./config/database');
 
 // Import routes
@@ -59,8 +59,9 @@ const startServer = async () => {
     // Test database connection
     await pool.query('SELECT NOW()');
 
-    // Initialize database tables
-    await initializeTables();
+    // Initialize/upgrade database schema (versioned migrations; backs up
+    // and verifies existing databases first - failures abort startup)
+    await runMigrations();
 
     // Routes
     app.use('/auth', authRoutes);

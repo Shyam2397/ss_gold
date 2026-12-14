@@ -10,19 +10,14 @@ const DEFAULT_ADMIN_FULL_NAME = process.env.DEFAULT_ADMIN_FULL_NAME || 'Administ
 // Roles that bypass the per-menu permission list and can manage other accounts
 const ADMIN_ROLE = 'admin';
 
-const createTokensTable = async () => {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query(`
-      DROP SEQUENCE IF EXISTS tokens_id_seq CASCADE;
-      DROP TABLE IF EXISTS tokens CASCADE;
-    `);
-
-    const createTableSQL = `
-      CREATE TABLE tokens (
+// Single canonical tokens definition. token_no width 50 matches existing
+// installations (created by the former controller-side definition, removed
+// in Phase 4.1 Step 2); weight keeps 3-decimal precision.
+const createTokensTable = async (executor) => {
+  const createTableSQL = `
+      CREATE TABLE IF NOT EXISTS tokens (
         id SERIAL PRIMARY KEY,
-        token_no VARCHAR(10) UNIQUE NOT NULL,
+        token_no VARCHAR(50) UNIQUE NOT NULL,
         date DATE NOT NULL,
         time TIME NOT NULL,
         code VARCHAR(50),
@@ -31,12 +26,23 @@ const createTokensTable = async () => {
         weight DECIMAL(10,3),
         sample VARCHAR(100),
         amount DECIMAL(10,2),
-        is_paid INTEGER DEFAULT 0,
+        is_paid INTEGER NOT NULL DEFAULT 0,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       )
     `;
-    
+
+  // Inside a caller-managed transaction (migration runner): run on that
+  // client and let the caller own BEGIN/COMMIT/ROLLBACK.
+  if (executor) {
+    await executor.query(createTableSQL);
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
     await client.query(createTableSQL);
     await client.query('COMMIT');
   } catch (err) {
@@ -47,7 +53,7 @@ const createTokensTable = async () => {
   }
 };
 
-const createSkinTestsTable = async () => {
+const createSkinTestsTable = async (db = pool) => {
   const createTableSQL = `
     CREATE TABLE IF NOT EXISTS skin_tests (
       token_no VARCHAR(10) PRIMARY KEY UNIQUE,
@@ -85,58 +91,13 @@ const createSkinTestsTable = async () => {
   `;
   
   try {
-    await pool.query(createTableSQL);
+    await db.query(createTableSQL);
   } catch (err) {
     throw err;
   }
 };
 
-const resetSkinTestsTable = async () => {
-  const createTableSQL = `
-    CREATE TABLE IF NOT EXISTS skin_tests (
-      token_no VARCHAR(10) PRIMARY KEY UNIQUE,
-      date DATE NOT NULL,
-      time TIME NOT NULL,
-      name VARCHAR(100),
-      weight DECIMAL(10,3),
-      sample VARCHAR(100),
-      highest DECIMAL(5,2),
-      average DECIMAL(5,2),
-      gold_fineness DECIMAL(5,2),
-      karat DECIMAL(4,2),
-      silver DECIMAL(5,2),
-      copper DECIMAL(5,2),
-      zinc DECIMAL(5,2),
-      cadmium DECIMAL(5,2),
-      nickel DECIMAL(5,2),
-      tungsten DECIMAL(5,2),
-      iridium DECIMAL(5,2),
-      ruthenium DECIMAL(5,2),
-      osmium DECIMAL(5,2),
-      rhodium DECIMAL(5,2),
-      rhenium DECIMAL(5,2),
-      indium DECIMAL(5,2),
-      titanium DECIMAL(5,2),
-      palladium DECIMAL(5,2),
-      platinum DECIMAL(5,2),
-      others DECIMAL(5,2),
-      remarks TEXT,
-      code VARCHAR(50),
-      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (token_no) REFERENCES tokens(token_no) ON DELETE CASCADE
-    )
-  `;
-  
-  try {
-    await pool.query('DROP TABLE IF EXISTS skin_tests');
-    await pool.query(createTableSQL);
-  } catch (err) {
-    throw err;
-  }
-};
-
-const createExpenseMasterTable = async () => {
+const createExpenseMasterTable = async (db = pool) => {
   const createTableSQL = `
     CREATE TABLE IF NOT EXISTS expense_master (
       id SERIAL PRIMARY KEY,
@@ -147,14 +108,14 @@ const createExpenseMasterTable = async () => {
   `;
 
   try {
-    await pool.query(createTableSQL);
+    await db.query(createTableSQL);
   } catch (err) {
     console.error('Error creating expense_master table:', err);
     throw err;
   }
 };
 
-const createExpensesTable = async () => {
+const createExpensesTable = async (db = pool) => {
   const createTableSQL = `
     CREATE TABLE IF NOT EXISTS expenses (
       id SERIAL PRIMARY KEY,
@@ -169,14 +130,14 @@ const createExpensesTable = async () => {
   `;
 
   try {
-    await pool.query(createTableSQL);
+    await db.query(createTableSQL);
   } catch (err) {
     console.error('Error creating expenses table:', err);
     throw err;
   }
 };
 
-const createPureExchangeTable = async () => {
+const createPureExchangeTable = async (db = pool) => {
   const createTableSQL = `
     CREATE TABLE IF NOT EXISTS pure_exchange (
       token_no VARCHAR(10) PRIMARY KEY,
@@ -198,13 +159,13 @@ const createPureExchangeTable = async () => {
   `;
   
   try {
-    await pool.query(createTableSQL);
+    await db.query(createTableSQL);
   } catch (err) {
     throw err;
   }
 };
 
-const createUsersTable = async () => {
+const createUsersTable = async (db = pool) => {
   const createTableSQL = `
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
@@ -224,26 +185,26 @@ const createUsersTable = async () => {
   `;
 
   try {
-    await pool.query(createTableSQL);
+    await db.query(createTableSQL);
 
     // Migrations for installs created before these columns existed
-    await pool.query(
+    await db.query(
       'ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE'
     );
-    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMP DEFAULT NULL');
-    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP DEFAULT NULL');
-    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP');
-    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name VARCHAR(150)');
-    await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'admin'");
-    await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT NOT NULL DEFAULT '[]'");
-    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_image TEXT');
-    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE');
-    await pool.query("UPDATE users SET permissions = '[]' WHERE permissions IS NULL");
-    await pool.query(
+    await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMP DEFAULT NULL');
+    await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP DEFAULT NULL');
+    await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP');
+    await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name VARCHAR(150)');
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'admin'");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT NOT NULL DEFAULT '[]'");
+    await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_image TEXT');
+    await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE');
+    await db.query("UPDATE users SET permissions = '[]' WHERE permissions IS NULL");
+    await db.query(
       `UPDATE users SET full_name = username WHERE full_name IS NULL OR TRIM(full_name) = ''`
     );
 
-    const adminCheck = await pool.query(
+    const adminCheck = await db.query(
       'SELECT id, password, must_change_password FROM users WHERE username = $1',
       [DEFAULT_ADMIN_USERNAME]
     );
@@ -253,7 +214,7 @@ const createUsersTable = async () => {
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(DEFAULT_ADMIN_PASSWORD, salt);
 
-      await pool.query(
+      await db.query(
         `INSERT INTO users (username, password, full_name, role, permissions, is_active, must_change_password)
          VALUES ($1, $2, $3, 'admin', '[]', TRUE, TRUE)`,
         [DEFAULT_ADMIN_USERNAME, hashedPassword, DEFAULT_ADMIN_FULL_NAME]
@@ -272,7 +233,7 @@ const createUsersTable = async () => {
 
     const stillUsingDefaultPassword = await bcrypt.compare(DEFAULT_ADMIN_PASSWORD, admin.password);
     if (stillUsingDefaultPassword) {
-      await pool.query('UPDATE users SET must_change_password = TRUE WHERE id = $1', [admin.id]);
+      await db.query('UPDATE users SET must_change_password = TRUE WHERE id = $1', [admin.id]);
       console.log(
         `Account "${DEFAULT_ADMIN_USERNAME}" still uses the default password. ` +
           'A password change is required on next login.'
@@ -286,7 +247,7 @@ const createUsersTable = async () => {
   }
 };
 
-const createEntriesTable = async () => {
+const createEntriesTable = async (db = pool) => {
   const createTableSQL = `
     CREATE TABLE IF NOT EXISTS entries (
       id SERIAL PRIMARY KEY,
@@ -300,14 +261,14 @@ const createEntriesTable = async () => {
   `;
   
   try {
-    await pool.query(createTableSQL);
+    await db.query(createTableSQL);
   } catch (err) {
     console.error('Error creating entries table:', err);
     throw err;
   }
 };
 
-const createCompanyDetailsTable = async () => {
+const createCompanyDetailsTable = async (db = pool) => {
   const createTableSQL = `
     CREATE TABLE IF NOT EXISTS company_details (
       id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -329,17 +290,17 @@ const createCompanyDetailsTable = async () => {
   `;
 
   try {
-    await pool.query(createTableSQL);
+    await db.query(createTableSQL);
     // Migrations for tables created before newer schema versions
-    await pool.query('ALTER TABLE company_details ADD COLUMN IF NOT EXISTS logo TEXT');
-    await pool.query('ALTER TABLE company_details DROP COLUMN IF EXISTS footer_message');
+    await db.query('ALTER TABLE company_details ADD COLUMN IF NOT EXISTS logo TEXT');
+    await db.query('ALTER TABLE company_details DROP COLUMN IF EXISTS footer_message');
   } catch (err) {
     console.error('Error creating company_details table:', err);
     throw err;
   }
 };
 
-const createCashAdjustmentsTable = async () => {
+const createCashAdjustmentsTable = async (db = pool) => {
   const createTableSQL = `
     CREATE TABLE IF NOT EXISTS cash_adjustments (
       id SERIAL PRIMARY KEY,
@@ -357,7 +318,7 @@ const createCashAdjustmentsTable = async () => {
   `;
 
   try {
-    await pool.query(createTableSQL);
+    await db.query(createTableSQL);
   } catch (err) {
     console.error('Error creating cash_adjustments table:', err);
     throw err;
@@ -367,6 +328,7 @@ const createCashAdjustmentsTable = async () => {
 const initializeTables = async () => {
   try {
     await createUsersTable();
+    await createTokensTable();
     await createSkinTestsTable();
     await createExpenseMasterTable();
     await createExpensesTable();
@@ -382,7 +344,6 @@ const initializeTables = async () => {
 
 module.exports = {
   createSkinTestsTable,
-  resetSkinTestsTable,
   createExpenseMasterTable,
   createExpensesTable,
   createPureExchangeTable,
