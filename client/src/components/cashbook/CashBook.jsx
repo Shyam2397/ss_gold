@@ -1,5 +1,7 @@
 import React, { useState, useCallback, useEffect, Suspense } from 'react';
 import { useCashBookData } from './hooks/useCashBookData';
+import { exportCashBookToExcel, printCashBookReport } from './utils/cashBookReport';
+import { useCompanyDetails } from '../../context/CompanyDetailsContext';
 import { lazyLoad } from '../common/LazyLoad';
 
 // Lazy load components
@@ -10,6 +12,7 @@ const TransactionList = lazyLoad(() => import('./components/TransactionList'));
 const CashBook = () => {
   const [activeTab, setActiveTab] = useState('categorywise');
   const [showAdjustment, setShowAdjustment] = useState(false);
+  const { companyDetails } = useCompanyDetails();
   
   // Use custom hook for data management
   const {
@@ -20,6 +23,7 @@ const CashBook = () => {
     isRefreshing,
     categorySummary,
     monthlySummary,
+    reportPeriod,
     fetchTransactions,
     debouncedFetch
   } = useCashBookData();
@@ -43,19 +47,35 @@ const CashBook = () => {
     }, [debouncedFetch]);
   
     // Handle export functionality
-    const handleExport = useCallback((type) => {
-      switch(type) {
-        case 'excel':
-        case 'print':
-          window.print();
-          break;
-        case 'email':
-          // Email export logic here
-          break;
-        default:
-          break;
+    const handleExport = useCallback(async (type) => {
+      if (type === 'excel') {
+        try {
+          await exportCashBookToExcel({
+            transactions,
+            cashInfo,
+            period: reportPeriod,
+          });
+        } catch (exportError) {
+          console.error('Failed to export cash book:', exportError);
+          alert('Unable to export the cash book. Please try again.');
+        }
+        return;
       }
-    }, []);
+
+      if (type === 'print') {
+        try {
+          await printCashBookReport({
+            transactions,
+            cashInfo,
+            period: reportPeriod,
+            company: companyDetails,
+          });
+        } catch (printError) {
+          console.error('Failed to print cash book:', printError);
+          alert(printError.message || 'Unable to print the cash book. Please try again.');
+        }
+      }
+    }, [transactions, cashInfo, reportPeriod, companyDetails]);
   
     // Handle cash adjustment save
     const handleAdjustmentSave = useCallback(async () => {

@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { FileSpreadsheet, Printer, Mail } from 'lucide-react';
+import { FileSpreadsheet, Printer } from 'lucide-react';
 
 const CashBookFooter = ({ onExport }) => {
   const handleExport = useCallback((type) => {
@@ -24,13 +24,6 @@ const CashBookFooter = ({ onExport }) => {
         >
           <Printer size={14} className="flex-shrink-0" />
           <span className="whitespace-nowrap">Print</span>
-        </button>
-        <button 
-          onClick={() => handleExport('email')}
-          className="flex items-center gap-1.5 text-gray-600 hover:text-amber-600 text-xs sm:text-sm font-medium transition-colors px-2 py-1 hover:bg-amber-50 rounded-md"
-        >
-          <Mail size={14} className="flex-shrink-0" />
-          <span className="whitespace-nowrap">Email</span>
         </button>
       </div>
       <div className="flex items-center gap-2 text-[10px] xs:text-xs text-gray-500">

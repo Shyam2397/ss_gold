@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import CashAdjustment from './CashAdjustment';
 import cashAdjustmentService from '../../services/cashAdjustmentService';
+import { buildCsv, downloadCsv } from '../../utils/csvExport';
 
 const CashAdjustmentList = () => {
   const navigate = useNavigate();
@@ -118,31 +119,26 @@ const CashAdjustmentList = () => {
 
   const exportToCSV = () => {
     const headers = ['Date', 'Type', 'Amount', 'Reason', 'Reference', 'Remarks', 'Entered By', 'Created At'];
-    const csvRows = [
-      headers.join(','),
-      ...adjustments.map(adj => (
-        [
-          `"${adj.date} ${adj.time || ''}"`,
-          `"${adj.adjustment_type}"`,
-          `"${adj.amount}"`,
-          `"${adj.reason}"`,
-          `"${adj.reference_number || ''}"`,
-          `"${adj.remarks || ''}"`,
-          `"${adj.entered_by}"`,
-          `"${adj.created_at}"`
-        ].join(',')
-      ))
-    ];
+    const rows = adjustments.map((adj) => {
+      const rawAmount = adj.amount;
+      const amount = Number(rawAmount);
+      const hasAmount = rawAmount !== null && rawAmount !== undefined && String(rawAmount).trim() !== '';
+      return [
+        `${adj.date || ''} ${adj.time || ''}`.trim(),
+        adj.adjustment_type || '',
+        hasAmount && Number.isFinite(amount) ? amount : rawAmount || '',
+        adj.reason || '',
+        adj.reference_number || '',
+        adj.remarks || '',
+        adj.entered_by || '',
+        adj.created_at || '',
+      ];
+    });
 
-    const csvContent = csvRows.join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `cash_adjustments_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(
+      buildCsv(headers, rows),
+      `cash_adjustments_${new Date().toISOString().split('T')[0]}.csv`
+    );
   };
 
   const getTotal = (type) => {

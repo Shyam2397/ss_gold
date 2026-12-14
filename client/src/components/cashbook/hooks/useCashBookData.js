@@ -24,6 +24,7 @@ export const useCashBookData = () => {
   });
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [reportPeriod, setReportPeriod] = useState({ start: '', end: '' });
 
   const fetchTransactions = useCallback(async (isRefresh = false) => {
     if (isRefresh) {
@@ -49,6 +50,7 @@ export const useCashBookData = () => {
       
       const firstDayFormatted = formatDate(firstDayOfMonth);
       const lastDayFormatted = formatDate(lastDayOfMonth);
+      setReportPeriod({ start: firstDayFormatted, end: lastDayFormatted });
       
       const api = await apiService.getApi();
 
@@ -203,6 +205,7 @@ export const useCashBookData = () => {
     categorySummary: processedData.categorySummary,
     monthlySummary,
     cashInfo,
+    reportPeriod,
     loading: isInitialLoading || loading,
     error,
     isRefreshing,
