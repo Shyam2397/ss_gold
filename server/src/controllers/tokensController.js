@@ -123,16 +123,82 @@ const getTokenByNumber = async (req, res) => {
   }
 };
 
+const TOKEN_LIMIT_MESSAGE = 'Token number limit reached. Please contact administrator.';
+
+const parseWellFormedToken = (tokenNo) => {
+  const match = /^([A-Z])(\d+)$/.exec(String(tokenNo ?? ''));
+  return match ? { letter: match[1], number: parseInt(match[2], 10) } : null;
+};
+
+// Counter position = last automatically-consumed number. Next preview is
+// the following well-formed number (A999 -> B1), or null at Z999.
+const nextFromCounter = ({ letter, number }) => {
+  if (letter === 'Z' && number >= 999) return null;
+  if (number >= 999) return { letter: String.fromCharCode(letter.charCodeAt(0) + 1), number: 1 };
+  return { letter, number: number + 1 };
+};
+
+const comparePosition = (a, b) =>
+  a.letter !== b.letter ? (a.letter > b.letter ? 1 : -1) : Math.sign(a.number - b.number);
+
 const createToken = async (req, res) => {
   const { tokenNo, date, time, code, name, test, weight, sample, amount } = req.body;
   const client = await pool.connect();
   try {
+    await client.query('BEGIN');
+
+    // Lock the counter row first: concurrent creates serialise here, so
+    // the allocation decision and the insert below are atomic together.
+    const counterRes = await client.query(
+      'SELECT letter, token_number FROM token_counter WHERE id = 1 FOR UPDATE'
+    );
+    if (counterRes.rows.length === 0) {
+      const err = new Error('token_counter row missing - migrations have not been applied');
+      err.code = 'TOKEN_COUNTER_MISSING';
+      throw err;
+    }
+    const counter = {
+      letter: counterRes.rows[0].letter,
+      number: Number(counterRes.rows[0].token_number),
+    };
+
+    let finalTokenNo = tokenNo;
+    let counterAdvance = null;
+    const parsed = tokenNo ? parseWellFormedToken(tokenNo) : null;
+    if (!tokenNo) {
+      const next = nextFromCounter(counter);
+      if (!next) {
+        const err = new Error(TOKEN_LIMIT_MESSAGE);
+        err.code = 'TOKEN_NUMBER_LIMIT';
+        throw err;
+      }
+      finalTokenNo = `${next.letter}${next.number}`;
+      counterAdvance = next;
+    } else if (parsed) {
+      // Well-formed manual/previewed number: consume it if it is the next
+      // automatic number, or advance the counter past it if it is ahead.
+      // Numbers at/behind the counter (incl. deliberately re-entered
+      // historical numbers) insert as-is - the UNIQUE constraint decides.
+      const next = nextFromCounter(counter);
+      const isNext = next && parsed.letter === next.letter && parsed.number === next.number;
+      if (isNext || comparePosition(parsed, counter) > 0) counterAdvance = parsed;
+    }
+    // Custom-format manual numbers never touch the counter.
+
+    if (counterAdvance) {
+      await client.query('UPDATE token_counter SET letter = $1, token_number = $2 WHERE id = 1', [
+        counterAdvance.letter,
+        counterAdvance.number,
+      ]);
+    }
+
     const result = await client.query(
       `INSERT INTO tokens (token_no, date, time, code, name, test, weight, sample, amount, is_paid) 
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0) 
        RETURNING id, token_no, date, time, code, name, test, weight, sample, amount, is_paid`,
-      [tokenNo, date, time, code, name, test, weight, sample, amount]
+      [finalTokenNo, date, time, code, name, test, weight, sample, amount]
     );
+    await client.query('COMMIT');
     // Transform to camelCase for frontend
     const transformedRow = {
       id: result.rows[0].id,
@@ -149,6 +215,14 @@ const createToken = async (req, res) => {
     };
     res.status(201).json(transformedRow);
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (err.code === 'TOKEN_NUMBER_LIMIT') {
+      return res.status(400).json({ error: TOKEN_LIMIT_MESSAGE });
+    }
+    if (err.code === 'TOKEN_COUNTER_MISSING') {
+      console.error('Error creating token:', err.message);
+      return res.status(500).json({ error: 'Token numbering is not initialized. Please contact administrator.' });
+    }
     console.error('Error creating token:', err);
     return handleDatabaseError(err, res);
   } finally {
@@ -284,63 +358,28 @@ const deleteToken = async (req, res) => {
 };
 
 const generateTokenNumber = async (req, res) => {
-  const client = await pool.connect();
+  // Preview only (unchanged UI workflow): shows the next automatic number
+  // without consuming it. Consumption happens atomically in createToken.
+  let client;
   try {
-    await client.query('BEGIN');
-
-    // Get the latest token
-    const result = await client.query(
-      'SELECT token_no FROM tokens ORDER BY id DESC LIMIT 1'
-    );
-
-    let nextTokenNo;
-    if (!result.rows[0] || !result.rows[0].token_no) {
-      nextTokenNo = "A1";
-    } else {
-      const currentToken = result.rows[0].token_no.toString();
-      const match = currentToken.match(/^([A-Z])(\d+)$/);
-      
-      if (!match) {
-        nextTokenNo = "A1";
-      } else {
-        const letter = match[1];
-        const number = parseInt(match[2]);
-        
-        if (number >= 999) {
-          if (letter === 'Z') {
-            await client.query('ROLLBACK');
-            return res.status(400).json({ 
-              error: "Token number limit reached. Please contact administrator." 
-            });
-          }
-          nextTokenNo = `${String.fromCharCode(letter.charCodeAt(0) + 1)}1`;
-        } else {
-          nextTokenNo = `${letter}${number + 1}`;
-        }
-      }
+    client = await pool.connect();
+    const result = await client.query('SELECT letter, token_number FROM token_counter WHERE id = 1');
+    if (result.rows.length === 0) {
+      return res.status(500).json({ error: 'Token numbering is not initialized. Please contact administrator.' });
     }
-
-    // Verify the generated token is unique
-    const checkUnique = await client.query(
-      'SELECT COUNT(*) FROM tokens WHERE token_no = $1',
-      [nextTokenNo]
-    );
-
-    if (parseInt(checkUnique.rows[0].count) > 0) {
-      await client.query('ROLLBACK');
-      return res.status(409).json({ 
-        error: "Generated token number already exists. Please try again." 
-      });
+    const next = nextFromCounter({
+      letter: result.rows[0].letter,
+      number: Number(result.rows[0].token_number),
+    });
+    if (!next) {
+      return res.status(400).json({ error: TOKEN_LIMIT_MESSAGE });
     }
-
-    await client.query('COMMIT');
-    res.json({ tokenNo: nextTokenNo });
+    return res.json({ tokenNo: `${next.letter}${next.number}` });
   } catch (err) {
-    await client.query('ROLLBACK');
     console.error('Token generation error:', err);
     return handleDatabaseError(err, res);
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 

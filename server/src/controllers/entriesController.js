@@ -133,6 +133,13 @@ const createEntry = async (req, res) => {
       data: result.rows[0]
     });
   } catch (err) {
+    if (err.code === '23505') { // unique violation (code/phone race past the pre-checks)
+      return res.status(409).json({
+        success: false,
+        error: 'Customer code or phone number already exists',
+        detail: err.detail
+      });
+    }
     console.error('Error in createEntry:', err);
     res.status(500).json({
       error: 'Database connection error',
@@ -217,6 +224,13 @@ const updateEntry = async (req, res) => {
       data: result.rows[0]
     });
   } catch (err) {
+    if (err.code === '23505') { // unique violation (code/phone race past the pre-checks)
+      return res.status(409).json({
+        success: false,
+        error: 'Customer code or phone number already exists',
+        detail: err.detail
+      });
+    }
     console.error('Error in updateEntry:', err);
     res.status(500).json({
       error: 'Database connection error',

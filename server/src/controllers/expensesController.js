@@ -1,8 +1,34 @@
 const { pool } = require('../config/database');
 
+// Expense references: the UI dropdown stores expense_master.id (as a
+// numeric string); legacy rows may hold the type name as free text.
+// Numeric values must reference an existing master row; non-numeric
+// legacy text remains valid for backward compatibility.
+const expenseTypeReferenceProblem = async (expenseType) => {
+  if (expenseType === undefined || expenseType === null || String(expenseType).trim() === '') {
+    return 'Expense type is required';
+  }
+  const typeValue = String(expenseType).trim();
+  if (/^\d+$/.test(typeValue)) {
+    const found = await pool.query('SELECT id FROM expense_master WHERE id = $1', [typeValue]);
+    if (found.rows.length === 0) {
+      return `Invalid expense type: no expense type with id ${typeValue} exists`;
+    }
+  }
+  return null;
+};
+
 // Create a new expense
 const createExpense = async (req, res) => {
   const { date, expense_type, amount, paid_to, pay_mode, remarks } = req.body;
+
+  const referenceProblem = await expenseTypeReferenceProblem(expense_type).catch((err) => {
+    console.error('Error validating expense type:', err);
+    return 'Failed to validate expense type';
+  });
+  if (referenceProblem) {
+    return res.status(400).json({ error: referenceProblem });
+  }
 
   const sql = `
     INSERT INTO expenses (date, expense_type, amount, paid_to, pay_mode, remarks)
@@ -89,6 +115,14 @@ const getExpenseById = async (req, res) => {
 const updateExpense = async (req, res) => {
   const { id } = req.params;
   const { date, expense_type, amount, paid_to, pay_mode, remarks } = req.body;
+
+  const referenceProblem = await expenseTypeReferenceProblem(expense_type).catch((err) => {
+    console.error('Error validating expense type:', err);
+    return 'Failed to validate expense type';
+  });
+  if (referenceProblem) {
+    return res.status(400).json({ error: referenceProblem });
+  }
 
   const sql = `
     UPDATE expenses 

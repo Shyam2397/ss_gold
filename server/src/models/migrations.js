@@ -4,7 +4,12 @@ const { execFile } = require('child_process');
 const { Client } = require('pg');
 const { pool, config } = require('../config/database');
 
-const MIGRATIONS = [require('./migrations/0001-baseline')];
+const MIGRATIONS = [
+  require('./migrations/0001-baseline'),
+  require('./migrations/0002-indexes'),
+  require('./migrations/0003-triggers'),
+  require('./migrations/0004-token-counter'),
+];
 
 const CORE_TABLES = [
   'users',
