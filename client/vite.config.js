@@ -35,8 +35,15 @@ export default defineConfig({
         // /assets/logo.png it resolves to nothing and the statement header prints
         // blank, with no error. Returning undefined leaves every other asset on
         // Vite's default 4 KB threshold.
-        assetsInlineLimit: (filePath) =>
-            filePath.endsWith('logo.png') ? true : undefined,
+        // Print fonts (assets/fonts/) are inlined for the same reason: generated
+        // print HTML (data: / about:blank documents) cannot resolve relative
+        // font URLs, and must render Poppins/Allura identically offline.
+        assetsInlineLimit: (filePath) => {
+            const normalized = filePath.replace(/\\/g, '/');
+            return normalized.endsWith('logo.png') || normalized.includes('/assets/fonts/')
+                ? true
+                : undefined;
+        },
         chunkSizeWarningLimit: 1000, // Increase chunk size warning limit
         rollupOptions: {
             output: {

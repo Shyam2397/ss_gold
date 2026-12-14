@@ -105,12 +105,11 @@ const printReceipt = async (printContent, printWindow) => {
     printWindow.document.open();
     printWindow.document.write(printContent);
     printWindow.document.close();
-    // Wait for the webfonts rather than a fixed 250ms. The receipt pulls
-    // Poppins/Allura from fonts.googleapis.com, so a fixed delay printed the
-    // fallback font whenever the network was slower than that - and silently
-    // did so every time when offline. document.fonts.ready settles once the
-    // stylesheet has loaded and the faces are usable, with a cap so a hung
-    // request cannot block the print indefinitely.
+    // Wait for the embedded print fonts rather than a fixed 250ms.
+    // Poppins/Allura are bundled as data URIs in the receipt HTML
+    // (lib/printFonts), so this settles locally with no network request;
+    // document.fonts.ready resolves once the faces are usable, with a cap
+    // so a hung request cannot block the print indefinitely.
     await waitForFonts(printWindow);
     printWindow.focus();
     printWindow.print();

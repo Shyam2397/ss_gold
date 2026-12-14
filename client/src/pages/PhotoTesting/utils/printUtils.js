@@ -4,6 +4,7 @@ import {
   formatCompanyAddress,
   resolvePrintCompany,
 } from '../../../lib/companyBranding';
+import { PRINT_FONT_FACE_CSS } from '../../../lib/printFonts';
 import { ARROW_W, ARROW_H, ARROW_VIEWBOX, ARROW_COLOR, ARROW_PATH } from './arrowGeometry';
 import { magnifierToDataURL, mapArrowsToImage } from '../components/JewelleryMagnifier/magnifierRender';
 
@@ -78,9 +79,8 @@ export const printPhotoData = (formData, company = null) => {
       <head>
         <meta charset="UTF-8" />
         <title>${escapeHtml(`${printCompany.name} - Print`)}</title>
-        <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Allura&display=swap" rel="stylesheet">
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Allura&display=swap');
+        ${PRINT_FONT_FACE_CSS}
           @page {
             size: 6in 4in;
             margin: 0;
@@ -106,7 +106,7 @@ export const printPhotoData = (formData, company = null) => {
             margin: 0;
             padding: 12.4px;
             background: white;
-            font-family: 'Poppins', sans-serif;
+            font-family: 'Poppins', 'Segoe UI', Arial, sans-serif;
             box-sizing: border-box;
             overflow: hidden;
             page-break-after: avoid;

@@ -5,6 +5,7 @@ import {
   formatCompanyPhone,
   resolvePrintCompany,
 } from '../../../lib/companyBranding';
+import { PRINT_FONT_FACE_CSS } from '../../../lib/printFonts';
 
 export const preloadImages = (imagePaths) => {
   return Promise.all(
@@ -60,14 +61,14 @@ export const generatePrintContent = (tokenData, logoBase64, company) => {
       <head>
         <title>${escapeHtml(`Token Receipt - ${printCompany.name}`)}</title>
         <meta charset="utf-8" />
-        <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Allura&display=swap" rel="stylesheet">
         <style>
+          ${PRINT_FONT_FACE_CSS}
           @page {
             size: 80mm auto;
             margin: 0 8mm 0 0;
           }
           body { 
-            font-family: 'Poppins', Arial, sans-serif; 
+            font-family: 'Poppins', 'Segoe UI', Arial, sans-serif;
             max-width: 300px; 
             margin: 0 auto; 
           }
@@ -150,7 +151,7 @@ export const generatePrintContent = (tokenData, logoBase64, company) => {
             font-size: 16px;
             margin-top: 1px;
             font-style: italic;
-            font-family: 'Allura', cursive;
+            font-family: 'Allura', 'Brush Script MT', 'Segoe Script', cursive;
             font-weight: 600;
           }
         </style>
