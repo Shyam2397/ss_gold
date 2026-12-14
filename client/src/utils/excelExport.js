@@ -2,6 +2,46 @@
 let exceljsPromise = null;
 let isExcelJSLoading = false;
 
+const FORMULA_PATTERN = /^\s*[=+\-@]/;
+const CONTROL_PATTERN = /^[\t\r]/;
+const TEXT_PATTERN = /phone|code|token|pincode|gstin/i;
+
+const guardSpreadsheetFormula = (value) => {
+  const text = String(value);
+  if (FORMULA_PATTERN.test(text) || CONTROL_PATTERN.test(text)) {
+    return `'${text}`;
+  }
+  return text;
+};
+
+const sanitizeSheetName = (name) => {
+  const cleaned = String(name || '')
+    .replace(/[\\/*?:\[\]]/g, ' ')
+    .trim()
+    .slice(0, 31);
+  return cleaned || 'Sheet1';
+};
+
+const parseDateOnly = (value) => {
+  const match = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(value);
+  if (!match) return null;
+
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const date = new Date(year, month - 1, day, 12, 0, 0, 0);
+
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return date;
+};
+
 const getExcelJS = async () => {
   if (exceljsPromise) {
     return exceljsPromise;
@@ -36,12 +76,17 @@ const getExcelJS = async () => {
 
 const formatValue = (value, header) => {
   if (value === null || value === undefined) return '';
+  if (typeof value === 'string' && value.trim() === '') return '';
   
-  const headerLower = header.toLowerCase();
+  const headerLower = String(header || '').toLowerCase();
 
   // Handle isPaid or Is Paid status
   if (headerLower.includes('paid')) {
     return value === true || value === 1 || value === 'true' || value === '1' ? 'Paid' : 'Not Paid';
+  }
+
+  if (TEXT_PATTERN.test(headerLower)) {
+    return guardSpreadsheetFormula(value);
   }
 
   // Handle time format - return actual time object for Excel
@@ -58,7 +103,7 @@ const formatValue = (value, header) => {
     } catch (e) {
       console.warn('Error formatting time:', e);
     }
-    return value;
+    return guardSpreadsheetFormula(value);
   }
 
   // Handle date format - return actual date object for Excel
@@ -74,11 +119,22 @@ const formatValue = (value, header) => {
           const date = new Date(year, month - 1, day); // month is 0-indexed
           // Set time to noon to avoid any timezone conversion issues
           date.setHours(12, 0, 0, 0);
-          if (!isNaN(date)) {
+          if (
+            !isNaN(date) &&
+            date.getFullYear() === year &&
+            date.getMonth() === month - 1 &&
+            date.getDate() === day
+          ) {
             return date;
           }
         } else {
-          // For other formats, try parsing with different strategies
+          // Day-first dates (dd/MM/yyyy or dd-MM-yyyy) are not parsed
+          // reliably by the native Date constructor.
+          const localDate = parseDateOnly(value);
+          if (localDate) {
+            return localDate;
+          }
+
           const date = new Date(value);
           if (!isNaN(date)) {
             return date;
@@ -94,7 +150,7 @@ const formatValue = (value, header) => {
     } catch (e) {
       console.warn('Error formatting date:', e);
     }
-    return value;
+    return guardSpreadsheetFormula(value);
   }
 
   // Handle amount format - return numeric value for Excel
@@ -112,11 +168,11 @@ const formatValue = (value, header) => {
     return parseFloat(value);
   }
 
-  return String(value || '');
+  return guardSpreadsheetFormula(value ?? '');
 };
 
 // Format data without loading ExcelJS
-const prepareDataForExport = (data) => {
+export const prepareDataForExport = (data) => {
   if (!data || !Array.isArray(data) || data.length === 0) {
     throw new Error('No data available for export');
   }
@@ -136,7 +192,7 @@ export const exportToExcel = async (data, sheetName, fileName) => {
     const { headers } = prepareDataForExport(data);
     
     const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet(sheetName);
+    const worksheet = workbook.addWorksheet(sanitizeSheetName(sheetName));
 
     // Add headers row
     const headerRow = worksheet.addRow(headers);
@@ -154,7 +210,9 @@ export const exportToExcel = async (data, sheetName, fileName) => {
         cell.alignment = { vertical: 'middle', horizontal: 'center' };
       }
     });
-    
+
+    worksheet.views = [{ state: 'frozen', ySplit: 1 }];
+
     // Add data rows
     data.forEach((item) => {
       const values = headers.map(header => formatValue(item[header], header));
@@ -165,14 +223,11 @@ export const exportToExcel = async (data, sheetName, fileName) => {
         const header = headers[colNumber - 1] || '';
         const headerLower = header.toLowerCase();
         
-        // Format numbers
-        if (typeof cell.value === 'number' || !isNaN(parseFloat(cell.value))) {
-          const numericValue = typeof cell.value === 'number' ? cell.value : parseFloat(cell.value);
-          
-          // Handle weights (3 decimal places)
+        // Format numbers. Only actual numbers are formatted here; text that
+        // merely starts with digits (dates, addresses, names) must stay text.
+        if (typeof cell.value === 'number') {
           if (headerLower.includes('weight')) {
             cell.numFmt = '0.000';
-            cell.value = numericValue;
           } 
           // Handle exgold and other numeric fields (2 decimal places)
           else if (headerLower.includes('exgold') || 
@@ -181,10 +236,6 @@ export const exportToExcel = async (data, sheetName, fileName) => {
                   headerLower.includes('fineness') ||
                   headerLower.includes('amount')) {
             cell.numFmt = '0.00';
-            cell.value = numericValue;
-          } else {
-            // For other numeric values, keep them as numbers without specific formatting
-            cell.value = numericValue;
           }
         }
         // Handle date formatting
@@ -260,7 +311,7 @@ export const exportToExcel = async (data, sheetName, fileName) => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    window.URL.revokeObjectURL(url);
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 0);
 
     return true;
   } catch (error) {

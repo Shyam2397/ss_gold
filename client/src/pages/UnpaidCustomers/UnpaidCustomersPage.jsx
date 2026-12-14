@@ -2,7 +2,7 @@ import React, { useMemo, Suspense, lazy, useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getUnpaidCustomers } from '../../services/customerService';
 import { format, parseISO } from 'date-fns';
-import * as XLSX from 'xlsx';
+import { exportToExcel } from '../../utils/excelExport';
 
 // Components - Group related components that should load together
 const UnpaidCustomersHeader = lazy(() => import('./components/UnpaidCustomersHeader'));
@@ -253,15 +253,11 @@ const UnpaidCustomersPage = () => {
         });
       });
 
-      // Create workbook and worksheet
-      const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.json_to_sheet(exportData);
-      
-      // Add worksheet to workbook
-      XLSX.utils.book_append_sheet(wb, ws, 'Unpaid Customers');
-      
-      // Generate Excel file
-      XLSX.writeFile(wb, `unpaid-customers-${new Date().toISOString().split('T')[0]}.xlsx`);
+      await exportToExcel(
+        exportData,
+        'Unpaid Customers',
+        `unpaid-customers-${new Date().toISOString().split('T')[0]}.xlsx`
+      );
     } catch (err) {
       console.error('Error exporting to Excel:', err);
     } finally {

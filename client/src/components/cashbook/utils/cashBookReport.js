@@ -6,25 +6,17 @@ import {
 } from '../../../lib/companyBranding';
 import { getPrintLogo } from '../../../lib/printLogo';
 import { exportToExcel } from '../../../utils/excelExport';
-import { formatAmount } from '../../../utils/format';
+import { formatAmount, getCurrencySymbol } from '../../../utils/format';
+import { formatDate } from '../../../utils/dateUtils';
 
 const toNumber = (value) => {
   const amount = Number(value);
   return Number.isFinite(amount) ? amount : 0;
 };
 
-const formatCurrency = (value) => `₹ ${formatAmount(value)}`;
+const formatCurrency = (value) => `${getCurrencySymbol()} ${formatAmount(value)}`;
 
-const formatReportDate = (value) => {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-};
+const formatReportDate = (value) => formatDate(value, 'dd MMM yyyy');
 
 const formatPeriod = (period) => {
   const start = formatReportDate(period?.start);
