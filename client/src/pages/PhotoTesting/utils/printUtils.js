@@ -1,4 +1,5 @@
 import {
+  FALLBACK_COMPANY_LOGO,
   escapeHtml,
   formatCompanyAddress,
   resolvePrintCompany,
@@ -431,7 +432,7 @@ export const printPhotoData = (formData, company = null) => {
             <div class="photo-wrapper">
               <div class="left-wrapper">
                 <div class="header">
-                  <img src="${escapeHtml(printCompany.logo)}" alt="${escapeHtml(`${printCompany.name} Logo`)}" />
+                  <img class="company-logo" data-fallback-logo="${escapeHtml(FALLBACK_COMPANY_LOGO)}" src="${escapeHtml(printCompany.logo)}" alt="${escapeHtml(`${printCompany.name} Logo`)}" />
                   <div class="header-copy">
                     <h1>${escapeHtml(printCompany.name)}</h1>
                     ${printCompany.tagline ? `<h2>${escapeHtml(printCompany.tagline)}</h2>` : ''}
@@ -606,9 +607,48 @@ export const printPhotoData = (formData, company = null) => {
       }
     };
 
+    // Logo reliability: if the saved logo failed (or finishes failing while
+    // loading), swap in the bundled SS GOLD logo and wait -- bounded --
+    // before printing. Hide the image only if the fallback also fails, so
+    // the printout never shows a broken-image icon.
+    let logoEnsurePromise = null;
+    const ensureLogoLoaded = () => {
+      if (logoEnsurePromise) return logoEnsurePromise;
+      logoEnsurePromise = (async () => {
+        const logoImg = printWindow.document.querySelector('img.company-logo');
+        if (!logoImg) return;
+        const fallbackLogo = logoImg.dataset.fallbackLogo || '';
+        const isUsable = () => logoImg.complete && logoImg.naturalWidth > 0;
+        const waitForSettle = () => new Promise((resolve) => {
+          if (logoImg.complete) { resolve(); return; }
+          let timer;
+          const onSettle = () => {
+            clearTimeout(timer);
+            logoImg.removeEventListener('load', onSettle);
+            logoImg.removeEventListener('error', onSettle);
+            resolve();
+          };
+          timer = setTimeout(onSettle, 1500);
+          logoImg.addEventListener('load', onSettle);
+          logoImg.addEventListener('error', onSettle);
+        });
+        if (isUsable()) return;
+        await waitForSettle();
+        if (isUsable()) return;
+        if (fallbackLogo && logoImg.getAttribute('src') !== fallbackLogo) {
+          logoImg.src = fallbackLogo;
+          await waitForSettle();
+          if (isUsable()) return;
+        }
+        logoImg.style.display = 'none';
+      })();
+      return logoEnsurePromise;
+    };
+
     const prepareAndPrint = async () => {
       if (printStarted) return;
       printStarted = true;
+      await ensureLogoLoaded();
       await waitForFonts();
       fitToPage();
       initiatePrint();

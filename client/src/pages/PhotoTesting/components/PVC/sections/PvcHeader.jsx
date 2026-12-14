@@ -1,4 +1,5 @@
-import { formatCompanyAddress } from '../../../../../lib/companyBranding';
+import { useEffect, useState } from 'react';
+import { FALLBACK_COMPANY_LOGO, formatCompanyAddress } from '../../../../../lib/companyBranding';
 import { PVC_HEADER } from '../pvcLayout';
 
 // HEADER area: logo · company name · subtitle · address
@@ -6,6 +7,19 @@ export default function PvcHeader({ scale, company }) {
   const L = PVC_HEADER;
   const fsz = (n) => `${Math.max(6, n * scale)}px`;
   const companyAddress = formatCompanyAddress(company);
+
+  // If the saved logo fails to load, fall back to the bundled SS GOLD logo
+  // (matching the exported card). Hide the image only if that also fails.
+  const [logoSrc, setLogoSrc] = useState(company.logo);
+  const [logoFailed, setLogoFailed] = useState(false);
+  useEffect(() => {
+    setLogoSrc(company.logo);
+    setLogoFailed(false);
+  }, [company.logo]);
+  const handleLogoError = () => {
+    if (logoSrc !== FALLBACK_COMPANY_LOGO) setLogoSrc(FALLBACK_COMPANY_LOGO);
+    else setLogoFailed(true);
+  };
   const companyMaxPct = company.tagline
     ? L.subtitle.left - L.company.left - 1.5
     : 100 - L.company.left - 2;
@@ -15,10 +29,12 @@ export default function PvcHeader({ scale, company }) {
   return (
     <>
       <img
-        src={company.logo}
+        src={logoSrc}
         alt={company.name}
+        onError={handleLogoError}
         className="absolute object-contain object-left-top"
         style={{
+          display: logoFailed ? 'none' : undefined,
           left: `${L.logo.left}%`,
           top: `${L.logo.top}%`,
           width: `${L.logo.width}%`,

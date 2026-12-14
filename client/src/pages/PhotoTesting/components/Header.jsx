@@ -1,13 +1,33 @@
+import { useEffect, useState } from 'react';
 import { useCompanyDetails } from '../../../context/CompanyDetailsContext';
-import { resolvePrintCompany } from '../../../lib/companyBranding';
+import { FALLBACK_COMPANY_LOGO, resolvePrintCompany } from '../../../lib/companyBranding';
 
 const Header = () => {
   const { companyDetails } = useCompanyDetails();
   const company = resolvePrintCompany(companyDetails);
 
+  // If the saved logo fails to load, fall back to the bundled SS GOLD logo.
+  // Hide the image only if that also fails, so no broken-image icon shows.
+  const [logoSrc, setLogoSrc] = useState(company.logo);
+  const [logoFailed, setLogoFailed] = useState(false);
+  useEffect(() => {
+    setLogoSrc(company.logo);
+    setLogoFailed(false);
+  }, [company.logo]);
+  const handleLogoError = () => {
+    if (logoSrc !== FALLBACK_COMPANY_LOGO) setLogoSrc(FALLBACK_COMPANY_LOGO);
+    else setLogoFailed(true);
+  };
+
   return (
     <div className="flex items-center h-[65px]">
-      <img src={company.logo} alt={`${company.name} Logo`} className="w-[80px] h-[80px] object-contain -mt-[10px] -ml-[10px]" />
+      <img
+        src={logoSrc}
+        alt={`${company.name} Logo`}
+        onError={handleLogoError}
+        style={logoFailed ? { display: 'none' } : undefined}
+        className="w-[80px] h-[80px] object-contain -mt-[10px] -ml-[10px]"
+      />
       <div className="ml-2">
         <h1
           className="text-[42px] font-bold leading-none"

@@ -1,4 +1,5 @@
 import {
+  FALLBACK_COMPANY_LOGO,
   formatCompanyAddress,
   resolvePrintCompany,
 } from '../../../../lib/companyBranding';
@@ -20,6 +21,37 @@ function loadImage(src) {
     img.onerror = () => reject(new Error('Failed to load image'));
     img.src = src;
   });
+}
+
+// Keyed by source so a logo changed in Settings replaces the cached one
+// instead of reusing the first decoded image for the rest of the session.
+const logoImageCache = new Map();
+
+function loadLogoImage(src) {
+  if (!src) return Promise.reject(new Error('No logo source'));
+  if (logoImageCache.has(src)) return logoImageCache.get(src);
+
+  const pending = loadImage(src).catch((error) => {
+    logoImageCache.delete(src);
+    throw error;
+  });
+  logoImageCache.set(src, pending);
+  return pending;
+}
+
+// Saved logo first; if it is missing/unreadable, fall back to the bundled
+// SS GOLD logo so the card never exports with a blank/broken logo area.
+async function loadLogoWithFallback(primarySrc) {
+  try {
+    return await loadLogoImage(primarySrc);
+  } catch {
+    if (!primarySrc || primarySrc === FALLBACK_COMPANY_LOGO) return null;
+    try {
+      return await loadLogoImage(FALLBACK_COMPANY_LOGO);
+    } catch {
+      return null;
+    }
+  }
 }
 
 // ── HEADER (logo · company · subtitle · address) ──────────────────────────
@@ -222,12 +254,7 @@ export async function renderPvcCardToBlob(photoDataUrl, formData, photoTransform
   ctx.fillRect(0, 0, PVC_W, PVC_H);
   ctx.textBaseline = 'top';
 
-  let logoImg = null;
-  try {
-    logoImg = await loadImage(printCompany.logo);
-  } catch {
-    logoImg = null;
-  }
+  const logoImg = await loadLogoWithFallback(printCompany.logo);
 
   renderHeader(ctx, logoImg, printCompany);
   renderLeftDetails(ctx, formData);
