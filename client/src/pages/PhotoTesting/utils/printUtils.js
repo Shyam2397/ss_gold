@@ -146,63 +146,89 @@ export const printPhotoData = (formData, company = null) => {
           .left-wrapper {
             width: 50%;
             height: 100%;
+            min-width: 0;
             display: flex;
             flex-direction: column;
             box-sizing: border-box;
             padding-left: 4px;
+            overflow: hidden;
           }
           .header {
             display: flex;
             flex-direction: row;
             align-items: center;
+            min-width: 0;
             height: 65px;
             padding: 0;
             margin: 0;
+            overflow: hidden;
           }
           .header img {
+            flex: 0 0 auto;
             width: 80px;
             height: 80px;
             object-fit: contain;
             margin-top: -10px;
             margin-left: -10px;
           }
+          .header-copy {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+          }
           .header h1 {
+            max-width: 100%;
             font-size: 42px;
             font-weight: bold;
             margin-left: 8px;
             margin:0;
             margin-top: -5px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
             background: linear-gradient(90deg, rgba(214,164,6,1) 0%, #ffd700 50%, rgba(214,164,6,1) 100%);
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
             color: transparent;
           }
           .header h2 {
+            max-width: 100%;
             font-size: 15px;
             font-weight: bold;
             color: #dc2626;
+            line-height: 1.1;
             margin: -15px 0 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
             text-align: right;
           }
           .address {
+            max-height: 27px;
+            overflow: hidden;
             font-size: 11px;
             font-weight: 500;
             color: #16a34a;
+            line-height: 1.2;
             margin: 0;
           }
           .address p {
             margin: 0;
+            overflow-wrap: anywhere;
           }
 
           .form-fields {
             display: grid;
-            grid-template-columns: repeat(2, 1fr);
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            min-width: 0;
             padding-top: 6px;
           }
           .form-fields .f-field {
             display: flex;
             align-items: center;
+            min-width: 0;
             margin: 0;
+            overflow: hidden;
           }
           .form-fields .f-field span {
               font-size: 11px;
@@ -220,11 +246,13 @@ export const printPhotoData = (formData, company = null) => {
           .field{
             display: flex;
             align-items: center;
+            min-width: 0;
             margin: 0;
             font-size: 11px;
             font-weight: 600;
             color: #1e40af;
             padding-top: 6px;
+            overflow: hidden;
           }
           .field span{
             width: 60px;
@@ -236,6 +264,13 @@ export const printPhotoData = (formData, company = null) => {
           }
           .field span:nth-child(3) {
             width: auto;
+          }
+          .form-fields .f-field span:last-child,
+          .field span:last-child {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
           }
 
           .results-table {
@@ -268,12 +303,16 @@ export const printPhotoData = (formData, company = null) => {
           }
           .additional-columns{
             display: grid;
-            grid-template-columns: repeat(2, 1fr);
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            min-width: 0;
             padding-top: 2px;
           }
           .remark {
+            display: inline-block;
+            max-width: 100%;
             color: #dc2626;
             font-weight: bold;
+            vertical-align: bottom;
           }
           .right-wrapper {
             position: relative;
@@ -393,7 +432,7 @@ export const printPhotoData = (formData, company = null) => {
               <div class="left-wrapper">
                 <div class="header">
                   <img src="${escapeHtml(printCompany.logo)}" alt="${escapeHtml(`${printCompany.name} Logo`)}" />
-                  <div>
+                  <div class="header-copy">
                     <h1>${escapeHtml(printCompany.name)}</h1>
                     ${printCompany.tagline ? `<h2>${escapeHtml(printCompany.tagline)}</h2>` : ''}
                   </div>

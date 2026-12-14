@@ -31,8 +31,17 @@ export default function PvcPhoto({ photoUrl, pan, userScale, handlers, xrfText, 
         )}
       </div>
       <div
-        className="absolute inset-x-0 whitespace-nowrap text-center font-bold"
-        style={{ top: '100%', marginTop: `${P.xrfGap * scale}px`, fontSize: fsz(P.xrfSize), lineHeight: 1.2, color: P.xrfColor }}
+        className="absolute inset-x-0 overflow-hidden whitespace-nowrap text-center font-bold"
+        title={xrfText}
+        style={{
+          top: '100%',
+          marginTop: `${P.xrfGap * scale}px`,
+          fontSize: fsz(P.xrfSize),
+          lineHeight: 1.2,
+          color: P.xrfColor,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
       >
         {xrfText}
       </div>

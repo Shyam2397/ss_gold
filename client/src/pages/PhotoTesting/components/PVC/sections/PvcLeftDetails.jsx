@@ -33,7 +33,18 @@ export default function PvcLeftDetails({ formData, scale }) {
           <div key={r.label} className="flex items-start" style={{ height: `${rowH}px`, lineHeight: 1, fontWeight: weight }}>
             <span style={{ width: `${labelW}%`, flexShrink: 0, color: labelColor, fontSize: fsz(labelSize) }}>{r.label}</span>
             <span style={{ width: `${colonW}%`, flexShrink: 0, color: labelColor, fontSize: fsz(labelSize) }}>:</span>
-            <span style={{ flex: 1, color: r.color, fontSize: fsz(r.size), whiteSpace: 'nowrap' }}>
+            <span
+              title={String(r.value)}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                color: r.color,
+                fontSize: fsz(r.size),
+                whiteSpace: 'nowrap',
+              }}
+            >
               {r.value}
             </span>
           </div>

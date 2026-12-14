@@ -4,6 +4,7 @@ import {
 } from '../../../../lib/companyBranding';
 import { PVC_W, PVC_H, PVC_HEADER, PVC_LEFT, PVC_PHOTO, pctToPx } from './pvcLayout';
 import { formatDate, formatWeight, getXrfText } from './pvcFormat';
+import { fitCanvasText } from './pvcTextFit';
 
 export { PVC_W, PVC_H, PVC_ASPECT } from './pvcLayout';
 
@@ -40,25 +41,45 @@ function renderHeader(ctx, logoImg, company) {
 
   // Company name uses the same horizontal gold gradient as the Photo Testing header.
   const companyPos = pctToPx(L.company.left, L.company.top);
-  ctx.font = `700 ${L.company.size}px Poppins, sans-serif`;
-  const companyW = ctx.measureText(company.name).width;
-  const companyGradient = ctx.createLinearGradient(companyPos.x, 0, companyPos.x + companyW, 0);
+  const companyMaxW =
+    ((company.tagline ? L.subtitle.left - L.company.left - 1.5 : 100 - L.company.left - 2) / 100) *
+    PVC_W;
+  const fittedCompany = fitCanvasText(ctx, company.name, companyMaxW, {
+    size: L.company.size,
+    weight: 700,
+  });
+  const companyGradient = ctx.createLinearGradient(
+    companyPos.x,
+    0,
+    companyPos.x + fittedCompany.width,
+    0
+  );
   companyGradient.addColorStop(0, L.company.gradient[0]);
   companyGradient.addColorStop(0.5, L.company.gradient[1]);
   companyGradient.addColorStop(1, L.company.gradient[2]);
   ctx.fillStyle = companyGradient;
-  ctx.fillText(company.name, companyPos.x, companyPos.y);
+  ctx.fillText(fittedCompany.text, companyPos.x, companyPos.y);
 
   if (company.tagline) {
+    const subtitlePos = pctToPx(L.subtitle.left, L.subtitle.top);
+    const subtitleMaxW = ((100 - L.subtitle.left - 2) / 100) * PVC_W;
+    const fittedSubtitle = fitCanvasText(ctx, company.tagline, subtitleMaxW, {
+      size: L.subtitle.size,
+      weight: 700,
+    });
     ctx.fillStyle = L.subtitle.color;
-    ctx.font = `700 ${L.subtitle.size}px Poppins, sans-serif`;
-    ctx.fillText(company.tagline, pctToPx(L.subtitle.left, L.subtitle.top).x, pctToPx(L.subtitle.left, L.subtitle.top).y);
+    ctx.fillText(fittedSubtitle.text, subtitlePos.x, subtitlePos.y);
   }
 
   if (companyAddress) {
+    const addressPos = pctToPx(L.address.left, L.address.top);
+    const addressMaxW = ((100 - L.address.left - 2) / 100) * PVC_W;
+    const fittedAddress = fitCanvasText(ctx, companyAddress, addressMaxW, {
+      size: L.address.size,
+      weight: 700,
+    });
     ctx.fillStyle = L.address.color;
-    ctx.font = `700 ${L.address.size}px Poppins, sans-serif`;
-    ctx.fillText(companyAddress, pctToPx(L.address.left, L.address.top).x, pctToPx(L.address.left, L.address.top).y);
+    ctx.fillText(fittedAddress.text, addressPos.x, addressPos.y);
   }
 }
 
@@ -70,6 +91,7 @@ function renderLeftDetails(ctx, formData) {
   const labelX = pctToPx(L.labelX, L.top).x;
   const colonX = pctToPx(L.colonX, L.top).x;
   const valueX = pctToPx(L.valueX, L.top).x;
+  const valueMaxW = ((L.left + L.width - L.valueX) / 100) * PVC_W;
   const rowH = (PVC_H * L.rowHeightPct) / 100;
   let rowY = pctToPx(L.left, L.top).y;
 
@@ -96,9 +118,12 @@ function renderLeftDetails(ctx, formData) {
     ctx.fillText(r.label, labelX, rowY);
     ctx.fillText(':', colonX, rowY);
 
+    const fittedValue = fitCanvasText(ctx, String(r.value), valueMaxW, {
+      size: r.size,
+      weight,
+    });
     ctx.fillStyle = r.color;
-    ctx.font = `${weight} ${r.size}px Poppins, sans-serif`;
-    ctx.fillText(String(r.value), valueX, rowY);
+    ctx.fillText(fittedValue.text, valueX, rowY);
     rowY += rowH;
   });
 }
@@ -147,10 +172,14 @@ async function renderPhoto(ctx, formData, photoDataUrl, photoTransform) {
     }
   }
 
+  const fittedXrf = fitCanvasText(ctx, getXrfText(formData), photoMaxW, {
+    size: P.xrfSize,
+    weight: 700,
+    minSize: 12,
+  });
   ctx.fillStyle = P.xrfColor;
-  ctx.font = `700 ${P.xrfSize}px Poppins, sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillText(getXrfText(formData), photoX + photoMaxW / 2, photoY + photoMaxH + P.xrfGap);
+  ctx.fillText(fittedXrf.text, photoX + photoMaxW / 2, photoY + photoMaxH + P.xrfGap);
   ctx.textAlign = 'left';
 }
 

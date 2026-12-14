@@ -198,6 +198,7 @@ export const generatePrintContent = (data, logoSrc = null, valuesOnly = false, c
           display: flex;
           justify-content: space-between;
           align-items: center;
+          gap: 6mm;
           ${headerBorderBottom}
           padding: 0 41px;
         
@@ -206,31 +207,42 @@ export const generatePrintContent = (data, logoSrc = null, valuesOnly = false, c
         .logo {
           display: flex;
           align-items: center;
+          min-width: 0;
+          max-width: 46%;
           font-weight: bold;
           font-size: 40pt;
           ${logoStyle}
           user-select: none;
           white-space: nowrap;
+          overflow: hidden;
           -webkit-print-color-adjust: exact !important;
           print-color-adjust: exact !important;
           forced-color-adjust: none;
         }
         .logo img {
+          flex: 0 0 auto;
           ${vo ? hidden : ''}
           image-rendering: auto;
           -webkit-print-color-adjust: exact !important;
           print-color-adjust: exact !important;
         }
         .logo span {
+          min-width: 0;
           margin-top: 6px;
           color: #c09823;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
         }
         .company-info {
+          flex: 0 1 50%;
+          min-width: 0;
           text-align: left;
           font-weight: 600;
           font-size: 10pt;
           user-select: none;
-          white-space: nowrap;
+          overflow-wrap: anywhere;
+          white-space: normal;
           ${companyInfoStyle}
         }
         
@@ -238,7 +250,9 @@ export const generatePrintContent = (data, logoSrc = null, valuesOnly = false, c
           ${companyInfoP1Color}
           font-weight: 600;
           font-size: 16pt;
+          line-height: 1.15;
           margin-bottom: 0;
+          overflow-wrap: anywhere;
         }
         
         .company-info p:nth-child(2),
@@ -246,7 +260,9 @@ export const generatePrintContent = (data, logoSrc = null, valuesOnly = false, c
           ${companyInfoP23Color}
           font-weight: 600;
           font-size: 9pt;
+          line-height: 1.2;
           margin: 0;
+          overflow-wrap: anywhere;
           user-select: text;
         }
 
@@ -269,6 +285,7 @@ export const generatePrintContent = (data, logoSrc = null, valuesOnly = false, c
           align-items: center;
           gap: 4px;
           min-width: 0;
+          overflow: hidden;
         }
         .dual {
           display: flex;
@@ -389,6 +406,12 @@ export const generatePrintContent = (data, logoSrc = null, valuesOnly = false, c
         
         .remarks-authorized div:nth-child(2) {
           ${remarksColor}
+          display: -webkit-box;
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 2;
+          overflow: hidden;
+          overflow-wrap: anywhere;
+          line-height: 1.2;
           text-transform: capitalize;
         }
         .remarks-authorized div:nth-child(1),
