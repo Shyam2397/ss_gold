@@ -8,6 +8,8 @@ import { toast } from 'react-toastify';
 import entryService from '../../../services/entryService';
 import { isEqual } from 'lodash';
 import { calculateKarat } from '../utils/calculations';
+import { useCompanyDetails } from '../../../context/CompanyDetailsContext';
+import { formatCompanyAddress, resolvePrintCompany } from '../../../lib/companyBranding';
 
 // Composition columns rendered with two decimals. Hoisted to module scope so it
 // is not rebuilt on every single cell render.
@@ -39,6 +41,8 @@ const TableRow = React.memo(({
   onEdit, 
   onDelete,
 }) => {
+  const { companyDetails } = useCompanyDetails();
+
   // State for tracking loading states of individual operations
   const [loadingStates, setLoadingStates] = useState({});
 
@@ -89,13 +93,16 @@ const TableRow = React.memo(({
         messageLines.push('', `📝 *Remarks:* ${rowData.remarks}`);
       }
 
-      messageLines.push(
-        '',
-        '*SS GOLD TESTING*,',
-        'Nilakottai.',
-        'For any doubt/clarification, please contact',
-        '8903225544'
-      );
+      const printCompany = resolvePrintCompany(companyDetails);
+      const contactPhone = printCompany.phone || printCompany.alternatePhone;
+      const companyFooter = [
+        `*${printCompany.name}*,`,
+        formatCompanyAddress(printCompany),
+        contactPhone ? 'For any doubt/clarification, please contact' : '',
+        contactPhone,
+      ].filter(Boolean);
+
+      messageLines.push('', ...companyFooter);
 
       const message = encodeURIComponent(messageLines.join('\n'));
       
