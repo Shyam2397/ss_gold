@@ -15,3 +15,6 @@ dist
 
 # Pre-migration database backups (dev fallback location) contain customer data
 server/db-backups/
+
+# Generated PostgreSQL runtime staging (scripts/prepare-postgres-runtime.mjs)
+postgres-runtime/

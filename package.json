@@ -1,6 +1,6 @@
 {
   "name": "ss_gold",
-  "version": "2.4.6",
+  "version": "2.4.7",
   "packageManager": "yarn@1.22.22",
   "main": "main.js",
   "author": "Shyam Sundar",
@@ -12,7 +12,8 @@
     "dev": "cross-env ELECTRON_START_URL=http://localhost:3000 ELECTRON_BACKEND_URL=http://localhost:5009 concurrently --kill-others \"yarn client\" \"yarn server\" \"yarn electron\"",
     "prebuild": "if exist dist ( rmdir /s /q dist )",
     "build:server": "esbuild server/server.js --bundle --platform=node --target=node22 --format=cjs --outfile=server/dist/server.bundle.js --external:pg-native --external:pg-cloudflare --log-level=warning",
-    "build": "yarn build:server && electron-builder",
+    "prepare:postgres": "node scripts/prepare-postgres-runtime.mjs",
+    "build": "yarn prepare:postgres && yarn build:server && electron-builder",
     "postinstall": "cd server && yarn install"
   },
   "dependencies": {
@@ -49,6 +50,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
       "shortcutName": "SS Gold"
     },
     "files": [
@@ -79,6 +81,13 @@
       {
         "from": "client/src/assets",
         "to": "assets"
+      },
+      {
+        "from": "postgres-runtime/postgres",
+        "to": "postgres",
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "directories": {
