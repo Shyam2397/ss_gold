@@ -9,6 +9,7 @@ import {
   FiHash,
   FiUsers,
   FiDroplet,
+  FiDatabase,
 } from "react-icons/fi";
 import { DEFAULT_COMPANY_DETAILS } from "../../lib/companyBranding";
 
@@ -83,6 +84,7 @@ export const COMPANY_FIELDS = [
 export const SETTINGS_TABS = [
   { id: "company", label: "Company", description: "Business details", icon: FiHome },
   { id: "printer", label: "Printer", description: "Print profiles", icon: FiPrinter },
+  { id: "database", label: "Database", description: "Backup & restore", icon: FiDatabase, adminOnly: true },
   { id: "preferences", label: "Preferences", description: "App behaviour", icon: FiSliders },
   { id: "appearance", label: "Appearance", description: "Colours & layout", icon: FiDroplet },
   { id: "users", label: "Users", description: "Accounts & access", icon: FiUsers, adminOnly: true },

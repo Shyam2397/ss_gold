@@ -52,6 +52,18 @@ app.get('/health', async (req, res) => {
   }
 });
 
+// Graceful shutdown requested by the Electron main process (packaged mode).
+// Requires the per-boot token injected via SSG_SHUTDOWN_TOKEN; triggers the
+// same SIGTERM path as a signal (server.close + pool.end in server.js).
+app.post('/shutdown', (req, res) => {
+  const expected = process.env.SSG_SHUTDOWN_TOKEN;
+  if (!expected || req.get('x-ssg-shutdown-token') !== expected) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  res.json({ success: true });
+  setImmediate(() => process.emit('SIGTERM'));
+});
+
 // Initialize database and start server
 const startServer = async () => {
   try {

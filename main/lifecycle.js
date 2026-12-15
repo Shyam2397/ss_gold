@@ -3,6 +3,7 @@ const log = require('electron-log');
 
 const { state } = require('./state');
 const { store, metrics, safeKillPid, safeSaveWindowState } = require('./infrastructure');
+const { shutdownBackendAndBundledPostgres } = require('./servers');
 
 // Crash recovery and state persistence
 const stateManager = {
@@ -31,6 +32,17 @@ const stateManager = {
 // Update cleanup function with better handling
 async function cleanupProcesses() {
   log.info('Starting cleanup process...');
+
+  // Bundled mode (packaged only): ordered graceful shutdown FIRST -
+  // backend pool closes via /shutdown, then only our identity-verified
+  // PostgreSQL instance is stopped. Repeated calls are safe (state cleared).
+  if (state.bundledDb) {
+    try {
+      await shutdownBackendAndBundledPostgres();
+    } catch (error) {
+      log.error(`Bundled shutdown failed (continuing cleanup; data preserved): ${error.message}`);
+    }
+  }
 
   // Array to store all cleanup promises
   const cleanupTasks = [];

@@ -44,7 +44,16 @@ app.whenReady().then(async () => {
   metrics.startMeasure('app-startup');
   try {
     // Create splash window immediately for better perceived performance
-    const backendReadyPromise = startServers().catch(error => {
+    const reportProgress = ({ label }) => {
+      log.info(`[Startup] ${label}`);
+      const splash = state.splashWindow;
+      if (splash && !splash.isDestroyed()) {
+        splash.webContents.executeJavaScript(
+          `(() => { const el = document.querySelector('.loading span'); if (el) el.textContent = ${JSON.stringify(label)}; })()`
+        ).catch(() => {});
+      }
+    };
+    const backendReadyPromise = startServers({ onProgress: reportProgress }).catch(error => {
       log.error('Failed to start servers:', error);
       throw error;
     });
@@ -101,6 +110,14 @@ app.whenReady().then(async () => {
     });
   } catch (error) {
     log.error('Failed to start application:', error);
+    if (state.splashWindow && !state.splashWindow.isDestroyed()) {
+      try {
+        await state.splashWindow.webContents.executeJavaScript(
+          `(() => { const el = document.querySelector('.loading span'); if (el) el.textContent = 'Startup failed. Please contact support.'; })()`
+        );
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      } catch (_) { /* splash already gone */ }
+    }
     if (state.splashWindow) state.splashWindow.destroy();
     app.quit();
   }

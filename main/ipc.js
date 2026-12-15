@@ -1,4 +1,4 @@
-const { ipcMain, shell, dialog } = require('electron');
+const { app, ipcMain, shell, dialog } = require('electron');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
@@ -6,6 +6,13 @@ const { pathToFileURL } = require('url');
 const log = require('electron-log');
 
 const { state, getBackendBaseUrl } = require('./state');
+const backupRestore = require('./backupRestore');
+const { resolvePostgresBinDir } = require('./database');
+const { startServers, shutdownBackendAndBundledPostgres } = require('./servers');
+
+const APP_VERSION_FOR_BACKUP = (() => {
+  try { return require('../package.json').version; } catch (_) { return 'unknown'; }
+})();
 const {
   getLogoPath,
   writeSplashBrandingCache,
@@ -183,6 +190,92 @@ function registerIpcHandlers() {
   });
   // ============================================================
   // END PHOTO STUDIO - IMAGE EXPORT
+  // ============================================================
+
+  // ============================================================
+  // DATABASE BACKUP & RESTORE (packaged bundled mode only)
+  // Narrow handlers: renderer supplies only a backup file NAME (validated
+  // in backupRestore); credentials never cross IPC in either direction.
+  // ============================================================
+  const backupDirPath = () => path.join(app.getPath('userData'), 'db-backups');
+  const activeConnection = () => (state.bundledDb ? state.bundledDb.connection : null);
+
+  ipcMain.handle('backup-list', async () => {
+    try {
+      const backups = await backupRestore.listBackups({
+        binDir: resolvePostgresBinDir(),
+        backupDir: backupDirPath(),
+      });
+      return { success: true, backups, bundledActive: Boolean(activeConnection()) };
+    } catch (error) {
+      log.error('backup-list failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('backup-create', async () => {
+    try {
+      const connection = activeConnection();
+      if (!connection) {
+        return { success: false, error: 'Bundled database is not active in this session (packaged mode required).' };
+      }
+      const result = await backupRestore.createManualBackup({
+        binDir: resolvePostgresBinDir(),
+        connection,
+        backupDir: backupDirPath(),
+        appVersion: APP_VERSION_FOR_BACKUP,
+      });
+      return { success: true, ...result };
+    } catch (error) {
+      log.error('backup-create failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('backup-verify', async (_event, name) => {
+    try {
+      backupRestore.validateBackupFileName(name);
+      const result = await backupRestore.verifyBackupFile({
+        binDir: resolvePostgresBinDir(),
+        backupDir: backupDirPath(),
+        name,
+      });
+      return { success: true, ok: result.ok, issues: result.issues };
+    } catch (error) {
+      log.error('backup-verify failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('backup-restore', async (_event, payload) => {
+    try {
+      const { name, confirm } = payload || {};
+      if (confirm !== true) {
+        return { success: false, error: 'Restore requires explicit confirmation.' };
+      }
+      const connection = activeConnection();
+      if (!connection) {
+        return { success: false, error: 'Bundled database is not active in this session (packaged mode required).' };
+      }
+      const result = await backupRestore.restoreBackup({
+        binDir: resolvePostgresBinDir(),
+        backupDir: backupDirPath(),
+        userDataDir: app.getPath('userData'),
+        name,
+        activeConnection: connection,
+        hooks: {
+          stopActive: () => shutdownBackendAndBundledPostgres(),
+          startBackend: () => startServers({}),
+        },
+      });
+      return { success: true, ...result };
+    } catch (error) {
+      log.error('backup-restore failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+  // ============================================================
+  // END DATABASE BACKUP & RESTORE
   // ============================================================
 }
 

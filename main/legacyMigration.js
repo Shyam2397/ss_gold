@@ -223,10 +223,10 @@ function sha256File(filePath) {
   });
 }
 
-async function backupLegacyDatabase({ binDir, source, backupDir, appVersion, snapshot }) {
+async function backupLegacyDatabase({ binDir, source, backupDir, appVersion, snapshot, filePrefix = 'pre-bundled-migration', kind = 'pre-migration' }) {
   fs.mkdirSync(backupDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const dumpFile = path.join(backupDir, `pre-bundled-migration-${stamp}.dump`);
+  const dumpFile = path.join(backupDir, `${filePrefix}-${stamp}.dump`);
   const env = { ...process.env, PGPASSWORD: source.password };
 
   await runProcess(
@@ -246,6 +246,7 @@ async function backupLegacyDatabase({ binDir, source, backupDir, appVersion, sna
   const sha256 = await sha256File(dumpFile);
   const metadata = {
     tool: 'ssg-legacy-migration-backup',
+    kind,
     createdAt: new Date().toISOString(),
     appVersion: appVersion || null,
     source: {

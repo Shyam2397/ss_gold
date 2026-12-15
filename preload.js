@@ -92,6 +92,23 @@ async function sendWhatsApp(payload) {
   return ipcRenderer.invoke('send-whatsapp', payload);
 }
 
+// Database backup & restore (narrow, name-only payloads - no credentials)
+async function listBackups() {
+  return ipcRenderer.invoke('backup-list');
+}
+
+async function createBackup() {
+  return ipcRenderer.invoke('backup-create');
+}
+
+async function verifyBackup(name) {
+  return ipcRenderer.invoke('backup-verify', name);
+}
+
+async function restoreBackup(name, confirm) {
+  return ipcRenderer.invoke('backup-restore', { name, confirm });
+}
+
 // Expose protected methods that allow the renderer process to use
 // the ipcRenderer without exposing the entire object
 contextBridge.exposeInMainWorld(
@@ -135,6 +152,11 @@ contextBridge.exposeInMainWorld(
     saveImage: (payload) => saveImage(payload),
     // WhatsApp sharing (OS-level, no in-app window)
     sendWhatsApp: (payload) => sendWhatsApp(payload),
+    // Database backup & restore
+    listBackups: () => listBackups(),
+    createBackup: () => createBackup(),
+    verifyBackup: (name) => verifyBackup(name),
+    restoreBackup: (name, confirm) => restoreBackup(name, confirm),
     // Check if we're running in Electron
     isElectron: true
   }

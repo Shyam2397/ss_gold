@@ -641,16 +641,18 @@ async function ensureBundledPostgresInternal(options = {}) {
         'The running process was not signalled; align binaries/data directory via a dump/restore upgrade.'
       );
     }
-    await ensureAppDatabase({ binDir, host, port: existing.port, user: APP_DB_USER, password, databaseName });
+    if (!options.skipAppDatabaseCreate) {
+      await ensureAppDatabase({ binDir, host, port: existing.port, user: APP_DB_USER, password, databaseName });
+    }
     storeConnectionInfo(userDataDir, { port: existing.port, major });
     log(`Adopted running bundled PostgreSQL on port ${existing.port} (pid ${existing.pid ?? 'unknown'}).`);
     return {
-      mode: 'bundled', adopted: true, port: existing.port, pid: existing.pid,
+      mode: 'bundled', adopted: true, port: existing.port, pid: existing.pid, binDir, initializedNewCluster: false,
       connection: { host, port: existing.port, database: databaseName, user: APP_DB_USER, password },
     };
   }
 
-  await ensureInitialized({ binDir, dataDir, password, expectedMajor: major });
+  const initResult = await ensureInitialized({ binDir, dataDir, password, expectedMajor: major });
 
   let lastError = null;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -664,11 +666,14 @@ async function ensureBundledPostgresInternal(options = {}) {
       if (!reportedDir) {
         throw new Error('Started PostgreSQL failed cluster identity verification - refusing to use it');
       }
-      await ensureAppDatabase({ binDir, host, port, user: APP_DB_USER, password, databaseName });
+      if (!options.skipAppDatabaseCreate) {
+        await ensureAppDatabase({ binDir, host, port, user: APP_DB_USER, password, databaseName });
+      }
       storeConnectionInfo(userDataDir, { port, major });
       log(`Bundled PostgreSQL started on ${host}:${port} (pid ${started.pid ?? 'unknown'}).`);
       return {
-        mode: 'bundled', adopted: false, port, pid: started.pid,
+        mode: 'bundled', adopted: false, port, pid: started.pid, binDir,
+        initializedNewCluster: initResult.initialized,
         connection: { host, port, database: databaseName, user: APP_DB_USER, password },
       };
     } catch (err) {
@@ -741,6 +746,7 @@ module.exports = {
   detectExistingManagedInstance,
   startPostgres,
   stopPostgres,
+  ensureAppDatabase,
   cleanupStartedInstance,
   acquireNamedLock,
   ensureBundledPostgres,

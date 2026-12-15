@@ -8,7 +8,9 @@ import { useNotifications } from "./hooks/useNotifications";
 import { usePreferences } from "./hooks/usePreferences";
 import { MENU_DEFINITIONS, filterByPermission } from "../../utils/permissions";
 import { usePrinterSettings } from "./hooks/usePrinterSettings";
+import { useDatabaseBackup } from "./hooks/useDatabaseBackup";
 import AboutPanel from "./components/AboutPanel";
+import DatabaseBackupPanel from "./components/DatabaseBackupPanel";
 import AppearancePanel from "./components/AppearancePanel";
 import CompanySettingsPanel from "./components/CompanySettingsPanel";
 import GlobalMessage from "./components/GlobalMessage";
@@ -43,6 +45,7 @@ const Settings = () => {
   }, []);
 
   const printer = usePrinterSettings({ showMessage, openPreview });
+  const databaseBackup = useDatabaseBackup({ showMessage });
 
   // The server rejects user management for non-admins, so hide the tab rather
   // than showing an empty panel with an error
@@ -94,6 +97,20 @@ const Settings = () => {
             tokenSaveStatus={printer.tokenSaveStatus}
             skinTestSaveStatus={printer.skinTestSaveStatus}
             isElectronEnv={printer.isElectronEnv}
+          />
+        )}
+
+        {activeTab === "database" && isAdmin && (
+          <DatabaseBackupPanel
+            backups={databaseBackup.backups}
+            bundledActive={databaseBackup.bundledActive}
+            loading={databaseBackup.loading}
+            busy={databaseBackup.busy}
+            isElectronEnv={databaseBackup.isElectronEnv}
+            onCreate={databaseBackup.createBackup}
+            onVerify={databaseBackup.verifyBackup}
+            onRestore={databaseBackup.restoreBackup}
+            onReload={databaseBackup.load}
           />
         )}
 

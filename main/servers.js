@@ -1,13 +1,95 @@
 const { app } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const fetch = require('node-fetch');
 const log = require('electron-log');
 
 const { PORTS } = require('./constants');
 const { state } = require('./state');
-const { ROOT_DIR, findAvailablePort, killPort, metrics, getOrCreateJwtSecret } = require('./infrastructure');
+const { ROOT_DIR, findAvailablePort, killPort, metrics, getOrCreateJwtSecret, safeKillPid } = require('./infrastructure');
+const { ensureBundledPostgres, ensureAppDatabase, stopPostgres, getPostgresDataDir, BUNDLED_PG_MAJOR } = require('./database');
+const { migrateLegacyToBundled, readDbMode } = require('./legacyMigration');
+
+const APP_VERSION = (() => {
+  try { return require('../package.json').version; } catch (_) { return 'unknown'; }
+})();
+
+// Support-assisted legacy credentials override (never from renderer/IPC).
+function legacyCandidatesFromEnv() {
+  const port = Number(process.env.SSG_LEGACY_PORT);
+  if (!Number.isInteger(port) || port <= 0) return undefined;
+  return [{
+    host: process.env.SSG_LEGACY_HOST || '127.0.0.1',
+    port,
+    user: process.env.SSG_LEGACY_DB_USER || 'postgres',
+    password: process.env.SSG_LEGACY_DB_PASSWORD || 'postgres',
+    database: process.env.SSG_LEGACY_DB_NAME || 'gold_testing',
+  }];
+}
+
+function waitForPidExit(pid, timeoutMs) {
+  if (!pid) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const deadline = Date.now() + timeoutMs;
+    const timer = setInterval(() => {
+      let alive = true;
+      try { process.kill(pid, 0); } catch (_) { alive = false; }
+      if (!alive) { clearInterval(timer); resolve(true); return; }
+      if (Date.now() > deadline) { clearInterval(timer); resolve(false); }
+    }, 200);
+  });
+}
+
+// Ordered graceful shutdown of the bundled stack (packaged mode only):
+// backend pool closes via its /shutdown endpoint (SIGTERM handler), then
+// ONLY our identity-verified PostgreSQL instance is stopped. Never uses
+// taskkill against PostgreSQL; repeated calls are safe (state cleared).
+async function shutdownBackendAndBundledPostgres() {
+  const bundled = state.bundledDb;
+  if (!bundled) return;
+
+  const proc = state.backendServer;
+  if (proc && proc.pid) {
+    let exited = false;
+    if (state.backendPort && state.shutdownToken) {
+      try {
+        await fetch(`http://127.0.0.1:${state.backendPort}/shutdown`, {
+          method: 'POST',
+          headers: { 'x-ssg-shutdown-token': state.shutdownToken },
+          signal: AbortSignal.timeout(5000),
+        });
+        exited = await waitForPidExit(proc.pid, 10000);
+      } catch (_) { /* fall through to signals */ }
+    }
+    if (!exited) {
+      try { proc.kill('SIGTERM'); } catch (_) {}
+      exited = await waitForPidExit(proc.pid, 5000);
+    }
+    if (!exited) {
+      log.warn('Backend did not exit gracefully; force-killing backend only (PostgreSQL is handled separately, never force-killed)');
+      await safeKillPid(proc.pid, 'backend server');
+    }
+    state.backendServer = null;
+  }
+
+  try {
+    await stopPostgres({
+      binDir: bundled.binDir,
+      dataDir: bundled.dataDir,
+      userDataDir: bundled.userDataDir,
+      port: bundled.connection.port,
+      user: bundled.connection.user,
+      password: bundled.connection.password,
+    });
+    log.info('Bundled PostgreSQL stopped.');
+  } catch (err) {
+    log.error(`Failed to stop bundled PostgreSQL gracefully (left running, data preserved; next launch will adopt it after identity verification): ${err.message}`);
+  }
+  state.bundledDb = null;
+  state.shutdownToken = null;
+}
 
 const MAX_BACKEND_LOG_LINES = 120;
 
@@ -77,7 +159,13 @@ async function waitForBackendHealth(port, { timeoutMs, isCancelled, onAttempt } 
 }
 
 // Correct server startup function
-async function startServers() {
+async function startServers(options = {}) {
+  const progress = (phase, label) => {
+    log.info(`[Startup] ${label}`);
+    if (typeof options.onProgress === 'function') {
+      try { options.onProgress({ phase, label }); } catch (_) {}
+    }
+  };
   metrics.startMeasure('servers-startup');
   try {
     log.info('Starting servers...');
@@ -186,6 +274,98 @@ async function startServers() {
       state.backendPort = state.productionServerPort;
       log.info(`Production server port: ${state.productionServerPort}`);
 
+      // --- Bundled PostgreSQL (packaged mode only) ---
+      // Force bundled mode explicitly: never rely on ambient NODE_ENV.
+      // Sequence: start/adopt cluster (no app DB created yet) -> legacy
+      // detection/import (backup+verify+switch) -> create app DB if fresh
+      // -> spawn backend with injected DB env. Any failure stops startup;
+      // there is no silent fallback to external PostgreSQL.
+      const userDataDir = app.getPath('userData');
+      let bundledDb = null;
+      try {
+        progress('preparing-database', 'Preparing database…');
+        progress('starting-postgresql', 'Starting PostgreSQL…');
+        const envPortStart = Number(process.env.SSG_PG_PORT_START);
+        bundledDb = await ensureBundledPostgres({
+          force: true,
+          userDataDir,
+          portStart: Number.isInteger(envPortStart) && envPortStart > 0 ? envPortStart : undefined,
+          databaseName: process.env.SSG_DB_NAME || undefined,
+          skipAppDatabaseCreate: true,
+        });
+        state.bundledDb = {
+          connection: bundledDb.connection,
+          binDir: bundledDb.binDir,
+          dataDir: getPostgresDataDir(userDataDir, BUNDLED_PG_MAJOR),
+          userDataDir,
+          startedByUs: !bundledDb.adopted,
+        };
+        state.shutdownToken = crypto.randomBytes(24).toString('hex');
+
+        const existingMode = readDbMode(userDataDir);
+        if (existingMode?.mode === 'bundled' && !bundledDb.initializedNewCluster) {
+          progress('verifying-database', 'Verifying database…');
+        } else {
+          const legacyResult = await migrateLegacyToBundled({
+            target: bundledDb.connection,
+            targetDatabase: bundledDb.connection.database,
+            backupDir: path.join(userDataDir, 'db-backups'),
+            userDataDir,
+            appVersion: APP_VERSION,
+            candidates: legacyCandidatesFromEnv(),
+            onProgress: (evt) => {
+              const labels = {
+                detect: 'Checking for existing database…',
+                backup: 'Migrating existing database…',
+                restore: 'Migrating existing database…',
+                verify: 'Verifying database…',
+                switch: 'Verifying database…',
+              };
+              progress(evt.phase, labels[evt.phase] || 'Preparing database…');
+            },
+          });
+          if (legacyResult.status === 'blocked') {
+            const detail = legacyResult.detail || legacyResult.reason || 'support-assisted credentials required';
+            throw new Error(
+              `Existing database migration is blocked: ${detail} ` +
+              'The bundled database was not switched into use and your existing database is unchanged. ' +
+              'Please contact support with the legacy database credentials.'
+            );
+          }
+          progress('verifying-database', 'Verifying database…');
+        }
+
+        await ensureAppDatabase({
+          binDir: bundledDb.binDir,
+          host: bundledDb.connection.host,
+          port: bundledDb.connection.port,
+          user: bundledDb.connection.user,
+          password: bundledDb.connection.password,
+          databaseName: bundledDb.connection.database,
+        });
+      } catch (err) {
+        progress('failed', 'Failed / Support required');
+        if (bundledDb && !bundledDb.adopted) {
+          try {
+            await stopPostgres({
+              binDir: bundledDb.binDir,
+              dataDir: state.bundledDb.dataDir,
+              userDataDir,
+              port: bundledDb.connection.port,
+              user: bundledDb.connection.user,
+              password: bundledDb.connection.password,
+            });
+            log.info('Bundled PostgreSQL stopped after startup failure (started by this launch).');
+          } catch (cleanupErr) {
+            log.error(`Failed to stop bundled PostgreSQL after startup failure: ${cleanupErr.message} (left running; next launch will adopt it after identity verification)`);
+          }
+          state.bundledDb = null;
+          state.shutdownToken = null;
+        }
+        throw new Error(`Database startup failed: ${err.message}`);
+      }
+      progress('starting-application', 'Starting application…');
+
       const packagedServerDir = path.join(process.resourcesPath, 'server');
       const bundledServerPath = app.isPackaged
         ? [
@@ -228,6 +408,14 @@ async function startServers() {
           ...process.env,
           PORT: state.backendPort,
           SSG_BACKUP_DIR: path.join(app.getPath('userData'), 'db-backups'),
+          ...(state.bundledDb ? {
+            DB_HOST: state.bundledDb.connection.host,
+            DB_PORT: String(state.bundledDb.connection.port),
+            DB_NAME: state.bundledDb.connection.database,
+            DB_USER: state.bundledDb.connection.user,
+            DB_PASSWORD: state.bundledDb.connection.password,
+            SSG_SHUTDOWN_TOKEN: state.shutdownToken,
+          } : {}),
           NODE_ENV: 'production',
           ...(jwtSecret ? { JWT_SECRET: jwtSecret } : {}),
           ...(app.isPackaged ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
@@ -307,6 +495,7 @@ async function startServers() {
       }
 
       log.info(`Production server is ready (health OK after ${healthResult.attempts} attempt(s)).`);
+      progress('ready', 'Ready');
     }
 
     state.serverReady = true;
@@ -314,8 +503,15 @@ async function startServers() {
     log.info(`Servers started in ${startupTime}ms`);
   } catch (error) {
     log.error('Server startup failed:', error && error.stack ? error.stack : error);
+    if (state.bundledDb) {
+      try {
+        await shutdownBackendAndBundledPostgres();
+      } catch (cleanupErr) {
+        log.error(`Bundled shutdown after startup failure also failed: ${cleanupErr.message}`);
+      }
+    }
     throw error;
   }
 }
 
-module.exports = { waitForServer: waitForHttpOk, startServers };
+module.exports = { waitForServer: waitForHttpOk, startServers, shutdownBackendAndBundledPostgres };
