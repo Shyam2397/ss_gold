@@ -265,7 +265,7 @@ function registerIpcHandlers() {
         activeConnection: connection,
         hooks: {
           stopActive: () => shutdownBackendAndBundledPostgres(),
-          startBackend: () => startServers({}),
+          startBackend: (opts) => startServers(opts || {}),
         },
       });
       return { success: true, ...result };

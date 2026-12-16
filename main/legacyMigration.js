@@ -29,6 +29,11 @@ const CORE_TABLES = [
 
 const log = (...args) => console.log('[LegacyMigration]', ...args);
 
+function markTiming(label, startedAt) {
+  log(`timing ${label}: ${Date.now() - startedAt}ms`);
+  return Date.now();
+}
+
 const runProcess = (file, args, { env, timeoutMs = 180000 } = {}) =>
   new Promise((resolve, reject) => {
     execFile(file, args, { env: env || process.env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
@@ -155,7 +160,9 @@ async function detectLegacyDatabase(options = {}) {
   for (const candidate of candidates) {
     const host = candidate.host || '127.0.0.1';
     const port = candidate.port;
+    const probeStart = Date.now();
     const reachable = await probeReady(binDir, host, port);
+    markTiming(`legacy pg_isready ${host}:${port} (reachable=${reachable})`, probeStart);
     if (!reachable) {
       probed.push({ host, port, reachable: false });
       continue;

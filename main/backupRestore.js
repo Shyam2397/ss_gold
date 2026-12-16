@@ -10,6 +10,10 @@ const {
   getOrLoadDbPassword,
   getPostgresDataDir,
   findFreePort,
+  validateDataDirectory,
+  writeRestoreJournal,
+  clearRestoreJournal,
+  recoverInterruptedRestoreSwitch,
   BUNDLED_PG_MAJOR,
   APP_DB_USER,
 } = require('./database');
@@ -331,29 +335,84 @@ async function restoreBackup({
     progress('switch');
     const activeDir = getPostgresDataDir(userDataDir, BUNDLED_PG_MAJOR);
     const preservedDir = path.join(userDataDir, 'postgres-data', `${BUNDLED_PG_MAJOR}.pre-restore-${ts}`);
-    await hooks.stopActive();
-    let movedActive = false;
-    let movedPrepared = false;
-    try {
-      if (fs.existsSync(activeDir)) {
-        fs.renameSync(activeDir, preservedDir);
-        movedActive = true;
+    const hadActiveDirectory = fs.existsSync(activeDir);
+    const journalBase = {
+      operationId: `${ts}-${crypto.randomBytes(8).toString('hex')}`,
+      phase: 'switch-start',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      expectedMajor: BUNDLED_PG_MAJOR,
+      activeDataDir: activeDir,
+      preservedDataDir: preservedDir,
+      preparedDataDir,
+      hadActiveDirectory,
+    };
+    // Persist switch intent before stopping the active database or doing any
+    // destructive directory rename. The journal contains paths/phase only.
+    writeRestoreJournal(userDataDir, journalBase);
+
+    const renameBeforeSwitch = (source, dest, label) => {
+      if (!fs.existsSync(source)) throw new Error(`${label}: source directory does not exist: ${source}`);
+      if (fs.existsSync(dest)) throw new Error(`${label}: destination already exists (refusing to overwrite): ${dest}`);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.renameSync(source, dest);
+      if (fs.existsSync(source) || !fs.existsSync(dest)) {
+        throw new Error(`${label}: rename did not produce the expected state (${source} -> ${dest})`);
       }
-      fs.renameSync(preparedDataDir, activeDir);
-      movedPrepared = true;
-      await hooks.startBackend();
+      const validation = validateDataDirectory(dest);
+      if (validation.state !== 'initialized' || validation.version !== BUNDLED_PG_MAJOR) {
+        throw new Error(`${label}: destination ${dest} is not an initialized PostgreSQL ${BUNDLED_PG_MAJOR} cluster after rename`);
+      }
+      return validation;
+    };
+
+    let backendHealthy = false;
+    try {
+      await hooks.stopActive();
+      if (hadActiveDirectory) {
+        writeRestoreJournal(userDataDir, { ...journalBase, phase: 'active-moving' });
+        renameBeforeSwitch(activeDir, preservedDir, 'active -> preserved');
+        writeRestoreJournal(userDataDir, { ...journalBase, phase: 'active-preserved' });
+      }
+      writeRestoreJournal(userDataDir, { ...journalBase, phase: 'prepared-moving' });
+      renameBeforeSwitch(preparedDataDir, activeDir, 'prepared -> active');
+      writeRestoreJournal(userDataDir, { ...journalBase, phase: 'prepared-installed' });
+      await hooks.startBackend({ skipRestoreRecovery: true });
+      backendHealthy = true;
     } catch (err) {
-      try { if (movedPrepared) fs.renameSync(activeDir, preparedDataDir); } catch (_) {}
-      try { if (movedActive) fs.renameSync(preservedDir, activeDir); } catch (_) {}
-      try { await hooks.startBackend(); } catch (_) { /* best-effort service restore */ }
+      if (backendHealthy) throw err;
+      try {
+        await recoverInterruptedRestoreSwitch({
+          binDir, userDataDir, major: BUNDLED_PG_MAJOR, host: '127.0.0.1', portStart,
+        });
+      } catch (recoveryErr) {
+        throw new Error(
+          `Restore switch failed (${err.message}); verified rollback could not be completed: ${recoveryErr.message}. ` +
+          'Journal and all directories preserved; startup/restore stopped for support recovery.'
+        );
+      }
+      let restartError = null;
+      try { await hooks.startBackend(); } catch (restartErr) { restartError = restartErr; }
       throw new Error(
-        `Restore switch failed and was rolled back: ${err.message}. ` +
-        `Previous database preserved${movedActive ? ` at ${preservedDir}` : ''}; prepared cluster kept at ${preparedDataDir}.`
+        `Restore switch failed and was rolled back after verification: ${err.message}.` +
+        `${restartError ? ` Backend restart after rollback also failed: ${restartError.message}` : ''} ` +
+        `Original database verified at ${activeDir}; prepared cluster preserved at ${preparedDataDir}.`
+      );
+    }
+
+    try {
+      writeRestoreJournal(userDataDir, { ...journalBase, phase: 'backend-verified' });
+      clearRestoreJournal(userDataDir);
+    } catch (finalizeErr) {
+      throw new Error(
+        `Restore backend is healthy on the restored database, but journal finalization failed; ` +
+        `journal retained for startup recovery: ${finalizeErr.message}`
       );
     }
     progress('done');
-    log(`Restore complete from ${name}; previous active data preserved${movedActive ? ` at ${preservedDir}` : ''}.`);
-    return { status: 'restored', backupFile: name, preservedDir: movedActive ? preservedDir : null };
+    const preservedExists = fs.existsSync(preservedDir);
+    log(`Restore complete from ${name}; previous active data preserved${preservedExists ? ` at ${preservedDir}` : ''}.`);
+    return { status: 'restored', backupFile: name, preservedDir: preservedExists ? preservedDir : null };
   });
 }
 

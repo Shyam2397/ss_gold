@@ -292,6 +292,7 @@ async function startServers(options = {}) {
           portStart: Number.isInteger(envPortStart) && envPortStart > 0 ? envPortStart : undefined,
           databaseName: process.env.SSG_DB_NAME || undefined,
           skipAppDatabaseCreate: true,
+          skipRestoreRecovery: Boolean(options.skipRestoreRecovery),
         });
         state.bundledDb = {
           connection: bundledDb.connection,

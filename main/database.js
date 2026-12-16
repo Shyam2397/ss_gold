@@ -3,7 +3,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const net = require('net');
-const { execFile, execFileSync } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 
 // Bundled PostgreSQL lifecycle manager (packaged mode only; development
 // keeps using the external PostgreSQL from server/.env, untouched).
@@ -26,6 +26,13 @@ const DEFAULT_PORT = 5433;
 const ADVISORY_SCAN_PORTS = 20;
 
 const log = (...args) => console.log('[BundledPostgres]', ...args);
+
+// Per-phase startup timings. A handful of lines per launch; kept unconditional
+// so first-run diagnostics are always available in the app log.
+function markTiming(label, startedAt) {
+  log(`timing ${label}: ${Date.now() - startedAt}ms`);
+  return Date.now();
+}
 
 const runProcess = (file, args, { env, timeoutMs = 120000 } = {}) =>
   new Promise((resolve, reject) => {
@@ -318,8 +325,10 @@ function validateDataDirectory(dataDir) {
 }
 
 async function ensureInitialized({ binDir, dataDir, password, expectedMajor = BUNDLED_PG_MAJOR }) {
+  let timingStart = Date.now();
   const validation = validateDataDirectory(dataDir);
   const binaryMajor = await getBinaryMajor(binDir);
+  timingStart = markTiming('data-dir-validate+binary-version', timingStart);
 
   if (validation.state === 'initialized') {
     if (validation.version !== binaryMajor) {
@@ -354,6 +363,7 @@ async function ensureInitialized({ binDir, dataDir, password, expectedMajor = BU
   try { applyWindowsAcl(pwfile); } catch (err) { log(`WARNING: could not ACL initdb pwfile: ${err.message}`); }
   try {
     const initdb = path.join(binDir, process.platform === 'win32' ? 'initdb.exe' : 'initdb');
+    const initdbStart = Date.now();
     await runProcess(initdb, [
       '-D', dataDir,
       '-U', APP_DB_USER,
@@ -363,6 +373,7 @@ async function ensureInitialized({ binDir, dataDir, password, expectedMajor = BU
       '--auth-local=scram-sha-256',
       `--pwfile=${pwfile}`,
     ], { timeoutMs: 300000 });
+    markTiming('initdb', initdbStart);
   } finally {
     try { fs.unlinkSync(pwfile); } catch (_) { /* best effort */ }
   }
@@ -413,7 +424,32 @@ function isProcessAlive(pid) {
   }
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
+
+// pg_isready pays a fixed ~2s "no response" penalty per dead port on Windows
+// (libpq connect-timeout path), so the 20-port advisory scan cost ~40s on
+// first launch. A plain TCP connect to a refused loopback port fails in
+// milliseconds, so closed ports are filtered before spawning pg_isready.
+// Loopback only: remote hosts keep full pg_isready semantics.
+function probeTcpOpen(host, port, timeoutMs = 1000) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      try { socket.destroy(); } catch (_) {}
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
 async function probeReady(binDir, host, port) {
+  if (LOOPBACK_HOSTS.has(host) && !(await probeTcpOpen(host, port))) return false;
   const pgIsReady = path.join(binDir, process.platform === 'win32' ? 'pg_isready.exe' : 'pg_isready');
   try {
     await runProcess(pgIsReady, ['-h', host, '-p', String(port)], { timeoutMs: 10000 });
@@ -421,6 +457,58 @@ async function probeReady(binDir, host, port) {
   } catch (_) {
     return false;
   }
+}
+
+// pg_ctl start spawns postmaster.exe, which inherits pg_ctl's stdout/stderr
+// pipe handles on Windows. execFile resolves on 'close' (all stdio drained),
+// so a piped pg_ctl call appears to hang until timeout even though pg_ctl
+// exits in ~1s (measured: exit event at ~1.1s, callback never fired while the
+// postmaster lived). Redirecting pg_ctl output to the postgres log file gives
+// the postmaster an inherited FILE handle instead - harmless - and the
+// promise resolves on pg_ctl's real exit.
+function runPgCtlToLogFile(pgCtl, args, logFile, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let outFd;
+    let errFd;
+    try {
+      outFd = fs.openSync(logFile, 'a');
+      errFd = fs.openSync(logFile, 'a');
+    } catch (openErr) {
+      if (outFd !== undefined) { try { fs.closeSync(outFd); } catch (_) {} }
+      return reject(new Error(`Failed to open PostgreSQL log file for pg_ctl output: ${openErr.message}`));
+    }
+    let child;
+    try {
+      child = spawn(pgCtl, args, { stdio: ['ignore', outFd, errFd], windowsHide: true });
+    } catch (spawnErr) {
+      try { fs.closeSync(outFd); } catch (_) {}
+      try { fs.closeSync(errFd); } catch (_) {}
+      return reject(spawnErr);
+    } finally {
+      // The child holds its own duplicated handles; parent copies can close.
+      try { fs.closeSync(outFd); } catch (_) {}
+      try { fs.closeSync(errFd); } catch (_) {}
+    }
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill(); } catch (_) {}
+    }, timeoutMs);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(`${path.basename(pgCtl)} failed: ${err.message}`));
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error(`${path.basename(pgCtl)} timed out after ${timeoutMs}ms`));
+      } else if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`${path.basename(pgCtl)} exited with code ${code} (see ${logFile})`));
+      }
+    });
+  });
 }
 
 function normalizePathForCompare(p) {
@@ -457,10 +545,16 @@ async function detectExistingManagedInstance({ binDir, dataDir, userDataDir, use
     if (!candidates.includes(p)) candidates.push(p);
   }
 
+  const detectStart = Date.now();
   for (const port of candidates) {
-    if (!(await probeReady(binDir, host, port))) continue;
+    const probeStart = Date.now();
+    const ready = await probeReady(binDir, host, port);
+    const probeMs = Date.now() - probeStart;
+    if (probeMs > 500) log(`timing pg_isready port ${port}: ${probeMs}ms`);
+    if (!ready) continue;
     const reportedDir = await verifyClusterIdentity({ binDir, host, port, user, password, expectedDataDir: dataDir });
     if (reportedDir) {
+      markTiming(`existing-instance-detect (adopted port ${port})`, detectStart);
       return { adopted: true, port, pid: pidAlive ? postmasterPid : null, dataDir: reportedDir };
     }
     // Responding PostgreSQL that is not verifiably ours: never adopt, never signal.
@@ -473,6 +567,7 @@ async function detectExistingManagedInstance({ binDir, dataDir, userDataDir, use
       'Refusing to start a second instance or adopt it. Manual inspection required.'
     );
   }
+  markTiming(`existing-instance-detect (${candidates.length} ports probed, none adopted)`, detectStart);
   return { adopted: false };
 }
 
@@ -497,10 +592,17 @@ function storeConnectionInfo(userDataDir, { port, major }) {
 
 async function waitReady({ binDir, host, port, timeoutMs = 30000 }) {
   const deadline = Date.now() + timeoutMs;
+  const startedAt = Date.now();
+  let attempts = 0;
   while (Date.now() < deadline) {
-    if (await probeReady(binDir, host, port)) return true;
+    attempts += 1;
+    if (await probeReady(binDir, host, port)) {
+      markTiming(`wait-ready (${attempts} pg_isready attempts)`, startedAt);
+      return true;
+    }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
+  markTiming(`wait-ready TIMED OUT after ${attempts} attempts`, startedAt);
   return false;
 }
 
@@ -529,11 +631,17 @@ async function startPostgres({ binDir, dataDir, userDataDir, port, host = '127.0
   const pgCtl = path.join(binDir, process.platform === 'win32' ? 'pg_ctl.exe' : 'pg_ctl');
   const logFile = path.join(userDataDir, 'postgres.log');
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  await runProcess(
+  const pgCtlStart = Date.now();
+  // pg_ctl's own stdout/stderr go to a dedicated file: pg_ctl -l already opens
+  // postgres.log for the postmaster, and pointing its stdio at the same file
+  // causes a Windows sharing violation.
+  await runPgCtlToLogFile(
     pgCtl,
     ['-D', dataDir, '-l', logFile, '-o', `-p ${port} -h ${host}`, '-w', 'start'],
-    { timeoutMs: readyTimeoutMs + 30000 }
+    path.join(userDataDir, 'pg_ctl.log'),
+    readyTimeoutMs + 30000
   );
+  markTiming('pg_ctl -w start', pgCtlStart);
   if (!(await waitReady({ binDir, host, port, timeoutMs: readyTimeoutMs }))) {
     throw new Error(`PostgreSQL did not become ready on ${host}:${port} within ${readyTimeoutMs}ms (see ${logFile})`);
   }
@@ -601,6 +709,462 @@ async function cleanupStartedInstance({ binDir, dataDir, userDataDir, port, user
   }
 }
 
+// --- Persistent restore-switch journal and crash recovery --------------------
+//
+// The manual restore directory switch is two renames (A -> P, then R -> A).
+// Those renames are not atomic as a pair, so a process/OS crash between them
+// must never be mistaken for a genuine first install. The journal below is
+// written before the switch, updated before/after each rename, and cleared
+// only after the restored backend is healthy (or after recovery has proven
+// the original cluster usable). It contains paths/phase metadata only: never
+// passwords, connection strings, or other credentials.
+
+const RESTORE_JOURNAL_FILENAME = 'restore-switch.json';
+const RESTORE_JOURNAL_PHASES = new Set([
+  'switch-start',
+  'active-moving',
+  'active-preserved',
+  'prepared-moving',
+  'prepared-installed',
+  'backend-verified',
+  'recovering-original',
+  'original-restored',
+]);
+
+function getRestoreJournalPath(userDataDir) {
+  return path.join(path.resolve(userDataDir), RESTORE_JOURNAL_FILENAME);
+}
+
+function fsyncDirectoryBestEffort(dir) {
+  let fd = null;
+  try {
+    fd = fs.openSync(dir, 'r');
+    fs.fsyncSync(fd);
+  } catch (_) {
+    // Some platforms/filesystems do not support directory fsync. The journal
+    // file itself is fsynced before rename; directory fsync is best-effort.
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+  }
+}
+
+function restoreRecoveryError(message) {
+  const err = new Error(
+    `Restore crash recovery stopped startup: ${message} ` +
+    'Journal and all restore directories were preserved; manual/support recovery is required before automatic initialization.'
+  );
+  err.code = 'RESTORE_RECOVERY_AMBIGUOUS';
+  return err;
+}
+
+function validateRestoreJournal(payload, userDataDir, expectedMajor = BUNDLED_PG_MAJOR) {
+  const fail = (message) => { throw restoreRecoveryError(`invalid restore journal: ${message}`); };
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) fail('not an object');
+  if (payload.version !== 1) fail('unsupported version');
+  if (typeof payload.operationId !== 'string' || !payload.operationId) fail('missing operationId');
+  if (!RESTORE_JOURNAL_PHASES.has(payload.phase)) fail(`unknown phase ${String(payload.phase)}`);
+  if (payload.expectedMajor !== expectedMajor) fail(`expectedMajor ${String(payload.expectedMajor)} does not match ${expectedMajor}`);
+  if (typeof payload.hadActiveDirectory !== 'boolean') fail('hadActiveDirectory must be boolean');
+  for (const field of ['createdAt', 'updatedAt']) {
+    if (typeof payload[field] !== 'string' || Number.isNaN(Date.parse(payload[field]))) fail(`invalid ${field}`);
+  }
+
+  const root = path.resolve(userDataDir);
+  const activeDataDir = path.resolve(String(payload.activeDataDir || ''));
+  if (activeDataDir !== getPostgresDataDir(root, expectedMajor)) fail('activeDataDir is outside the expected per-install location');
+
+  const preservedDataDir = path.resolve(String(payload.preservedDataDir || ''));
+  const preservedName = new RegExp(`^${expectedMajor}\\.pre-restore-\\d+$`);
+  if (
+    path.dirname(preservedDataDir) !== path.join(root, 'postgres-data') ||
+    !preservedName.test(path.basename(preservedDataDir))
+  ) fail('preservedDataDir is outside the expected per-install location');
+
+  const preparedDataDir = path.resolve(String(payload.preparedDataDir || ''));
+  const preparedPostgresDataDir = path.dirname(preparedDataDir);
+  const preparedRoot = path.dirname(preparedPostgresDataDir);
+  if (
+    path.dirname(preparedRoot) !== root ||
+    !/^postgres-data-restore-\d+$/.test(path.basename(preparedRoot)) ||
+    path.basename(preparedPostgresDataDir) !== 'postgres-data' ||
+    path.basename(preparedDataDir) !== String(expectedMajor)
+  ) fail('preparedDataDir is outside the expected per-install location');
+
+  return {
+    version: 1,
+    operationId: payload.operationId,
+    phase: payload.phase,
+    createdAt: payload.createdAt,
+    updatedAt: payload.updatedAt,
+    expectedMajor,
+    activeDataDir,
+    preservedDataDir,
+    preparedDataDir,
+    preparedRoot,
+    hadActiveDirectory: payload.hadActiveDirectory,
+  };
+}
+
+function writeRestoreJournal(userDataDir, payload) {
+  const root = path.resolve(userDataDir);
+  fs.mkdirSync(root, { recursive: true });
+  const now = new Date().toISOString();
+  const journal = validateRestoreJournal({
+    ...payload,
+    version: 1,
+    createdAt: payload.createdAt || now,
+    updatedAt: now,
+  }, root, payload.expectedMajor || BUNDLED_PG_MAJOR);
+
+  const finalPath = getRestoreJournalPath(root);
+  const tmpPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  const fd = fs.openSync(tmpPath, 'wx', 0o600);
+  try {
+    fs.writeFileSync(fd, `${JSON.stringify(journal, null, 2)}\n`, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    fs.renameSync(tmpPath, finalPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch (_) {}
+    throw new Error(`Failed to persist restore journal atomically: ${err.message}`);
+  }
+  fsyncDirectoryBestEffort(root);
+  return journal;
+}
+
+function readRestoreJournal(userDataDir, expectedMajor = BUNDLED_PG_MAJOR) {
+  const journalPath = getRestoreJournalPath(userDataDir);
+  if (!fs.existsSync(journalPath)) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+  } catch (err) {
+    throw restoreRecoveryError(`restore journal is not valid JSON (${err.message})`);
+  }
+  return validateRestoreJournal(parsed, userDataDir, expectedMajor);
+}
+
+function clearRestoreJournal(userDataDir) {
+  const journalPath = getRestoreJournalPath(userDataDir);
+  if (fs.existsSync(journalPath)) fs.unlinkSync(journalPath);
+  fsyncDirectoryBestEffort(path.resolve(userDataDir));
+}
+
+function findRestoreArtifacts(userDataDir, major = BUNDLED_PG_MAJOR) {
+  const root = path.resolve(userDataDir);
+  const preserved = [];
+  const prepared = [];
+  const dataRoot = path.join(root, 'postgres-data');
+  try {
+    const preservedRe = new RegExp(`^${major}\\.pre-restore-\\d+$`);
+    for (const entry of fs.readdirSync(dataRoot)) {
+      if (preservedRe.test(entry)) preserved.push(path.join(dataRoot, entry));
+    }
+  } catch (_) {}
+  try {
+    for (const entry of fs.readdirSync(root)) {
+      if (!/^postgres-data-restore-\d+$/.test(entry)) continue;
+      const preparedRoot = path.join(root, entry);
+      const dataDir = path.join(preparedRoot, 'postgres-data', String(major));
+      if (fs.existsSync(dataDir)) prepared.push({ root: preparedRoot, dataDir });
+    }
+  } catch (_) {}
+  return { preserved, prepared };
+}
+
+function safeValidateDataDirectory(dataDir) {
+  try {
+    return validateDataDirectory(dataDir);
+  } catch (err) {
+    return { state: 'invalid', dataDir, error: err };
+  }
+}
+
+function loadExistingDbPasswordForRecovery(userDataDir) {
+  const passwordPath = path.join(path.resolve(userDataDir), 'db-password');
+  if (!fs.existsSync(passwordPath)) return null;
+  const value = fs.readFileSync(passwordPath, 'utf8').trim();
+  return isValidPasswordFormat(value) ? value : null;
+}
+
+function renameRestoreDirectorySync(source, dest, label) {
+  if (!fs.existsSync(source)) throw new Error(`${label}: source directory does not exist: ${source}`);
+  if (fs.existsSync(dest)) throw new Error(`${label}: destination already exists (refusing to overwrite): ${dest}`);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  try {
+    fs.renameSync(source, dest);
+  } catch (err) {
+    throw new Error(`${label}: rename failed (${source} -> ${dest}): ${err.message}; directories preserved`);
+  }
+  if (fs.existsSync(source) || !fs.existsSync(dest)) {
+    throw new Error(`${label}: rename did not produce the expected state (${source} -> ${dest}); directories preserved for inspection`);
+  }
+  return validateDataDirectory(dest);
+}
+
+async function stopRunningClusterIfNeeded({ binDir, dataDir, clusterUserDataDir, password, host = '127.0.0.1', portStart = DEFAULT_PORT, label }) {
+  const pid = readPostmasterPid(dataDir);
+  if (!pid || !isProcessAlive(pid)) return { stopped: false };
+  let existing;
+  try {
+    existing = await detectExistingManagedInstance({
+      binDir, dataDir, userDataDir: clusterUserDataDir, user: APP_DB_USER, password, host, scanStartPort: portStart,
+    });
+  } catch (err) {
+    throw restoreRecoveryError(`${label} postmaster pid ${pid} is alive but cluster identity could not be verified before a recovery rename: ${err.message}`);
+  }
+  if (!existing.adopted) {
+    throw restoreRecoveryError(`${label} postmaster pid ${pid} is alive but could not be identity-verified before a recovery rename; nothing was signalled`);
+  }
+  try {
+    await stopPostgres({
+      binDir, dataDir, userDataDir: clusterUserDataDir, port: existing.port, user: APP_DB_USER, password, host,
+    });
+  } catch (err) {
+    throw restoreRecoveryError(`${label} could not be stopped before a recovery rename: ${err.message}`);
+  }
+  return { stopped: true, port: existing.port };
+}
+
+async function verifyRecoveredClusterUsable({
+  binDir, userDataDir, dataDir, password,
+  expectedMajor = BUNDLED_PG_MAJOR, host = '127.0.0.1', portStart = DEFAULT_PORT,
+  clusterUserDataDir,
+}) {
+  const effectiveClusterUserDataDir = clusterUserDataDir || userDataDir;
+  const validation = validateDataDirectory(dataDir);
+  const binaryMajor = await getBinaryMajor(binDir);
+  if (validation.state !== 'initialized' || validation.version !== expectedMajor || binaryMajor !== expectedMajor) {
+    throw new Error(
+      `recovered directory ${dataDir} is not an initialized PostgreSQL ${expectedMajor} cluster ` +
+      `(state=${validation.state}, version=${validation.version || 'none'}, binary=${binaryMajor})`
+    );
+  }
+
+  // A running recovered cluster always has a live postmaster.pid in its data
+  // directory. If that pid is absent/dead, probing the whole advisory port
+  // range is unnecessary: findFreePort/start below plus SHOW data_directory
+  // identity verification still prove the cluster we start is the recovered
+  // directory, and occupied foreign ports are skipped rather than signalled.
+  const postmasterPid = readPostmasterPid(dataDir);
+  const existing = (postmasterPid && isProcessAlive(postmasterPid))
+    ? await detectExistingManagedInstance({
+      binDir, dataDir, userDataDir: effectiveClusterUserDataDir, user: APP_DB_USER, password, host, scanStartPort: portStart,
+    })
+    : { adopted: false };
+  let port = existing.adopted ? existing.port : null;
+  let identityVerified = false;
+  try {
+    if (!existing.adopted) {
+      port = await findFreePort(portStart);
+      await startPostgres({ binDir, dataDir, userDataDir: effectiveClusterUserDataDir, port, host });
+    }
+    const reported = await verifyClusterIdentity({
+      binDir, host, port, user: APP_DB_USER, password, expectedDataDir: dataDir,
+    });
+    if (!reported) throw new Error(`started/adopted PostgreSQL at ${dataDir} failed cluster identity verification`);
+    identityVerified = true;
+
+    const psql = path.join(binDir, process.platform === 'win32' ? 'psql.exe' : 'psql');
+    const { stdout } = await runProcess(
+      psql,
+      ['-h', host, '-p', String(port), '-U', APP_DB_USER, '-d', 'postgres', '-t', '-A', '-c', 'SELECT 1'],
+      { env: { ...process.env, PGPASSWORD: password }, timeoutMs: 15000 }
+    );
+    if (stdout.trim() !== '1') throw new Error(`recovered PostgreSQL at ${dataDir} did not answer SELECT 1`);
+  } catch (err) {
+    if (port && identityVerified) {
+      try {
+        await stopPostgres({
+          binDir, dataDir, userDataDir: effectiveClusterUserDataDir, port, user: APP_DB_USER, password, host,
+        });
+      } catch (stopErr) {
+        throw new Error(`${err.message}; additionally failed to stop identity-verified recovered cluster: ${stopErr.message}`);
+      }
+    }
+    throw err;
+  }
+
+  await stopPostgres({
+    binDir, dataDir, userDataDir: effectiveClusterUserDataDir, port, user: APP_DB_USER, password, host,
+  });
+  return { port, adopted: existing.adopted, verified: true };
+}
+
+async function recoverInterruptedRestoreSwitch(options = {}) {
+  const binDir = options.binDir || resolvePostgresBinDir(options);
+  const userDataDir = path.resolve(resolveUserDataDir(options));
+  const major = options.major || options.expectedMajor || BUNDLED_PG_MAJOR;
+  const activeDataDir = getPostgresDataDir(userDataDir, major);
+  const host = options.host || '127.0.0.1';
+  const portStart = options.portStart || DEFAULT_PORT;
+
+  let journal = null;
+  try {
+    journal = readRestoreJournal(userDataDir, major);
+  } catch (err) {
+    throw restoreRecoveryError(err.message.replace(/^Restore crash recovery stopped startup: /, ''));
+  }
+
+  const artifacts = findRestoreArtifacts(userDataDir, major);
+  const activeState = safeValidateDataDirectory(activeDataDir);
+
+  if (!journal) {
+    const hasArtifacts = artifacts.preserved.length > 0 || artifacts.prepared.length > 0;
+    if (hasArtifacts && activeState.state !== 'initialized') {
+      throw restoreRecoveryError(
+        `no restore journal was found but interrupted restore artifacts exist ` +
+        `(preserved=${artifacts.preserved.length}, prepared=${artifacts.prepared.length}) and the active directory is ${activeState.state}`
+      );
+    }
+    return { recovered: false, password: null, artifacts, activeState: activeState.state };
+  }
+
+  const preservedDataDir = journal.preservedDataDir;
+  const preparedDataDir = journal.preparedDataDir;
+  const states = {
+    active: activeState,
+    preserved: safeValidateDataDirectory(preservedDataDir),
+    prepared: safeValidateDataDirectory(preparedDataDir),
+  };
+
+  let binaryMajor;
+  try {
+    binaryMajor = await getBinaryMajor(binDir);
+  } catch (err) {
+    throw restoreRecoveryError(`could not verify bundled PostgreSQL major version: ${err.message}`);
+  }
+
+  const describe = (state) => `${state.state}${state.version ? ` v${state.version}` : ''}`;
+  const assertInitialized = (state, label) => {
+    if (state.state !== 'initialized' || state.version !== major || binaryMajor !== major) {
+      throw restoreRecoveryError(
+        `${label} at ${state.dataDir} is ${describe(state)}; expected initialized PostgreSQL major ${major} (binary major ${binaryMajor})`
+      );
+    }
+  };
+
+  const anyInitialized = Object.values(states).some((s) => s.state === 'initialized');
+  if (!anyInitialized) {
+    throw restoreRecoveryError(
+      `journal operation ${journal.operationId} phase ${journal.phase} has no initialized candidate directory ` +
+      `(A=${describe(states.active)}, P=${describe(states.preserved)}, R=${describe(states.prepared)})`
+    );
+  }
+
+  const password = loadExistingDbPasswordForRecovery(userDataDir);
+  if (!password) {
+    throw restoreRecoveryError('db-password is missing/invalid but an initialized restore candidate directory exists; refusing to mint a replacement');
+  }
+
+  const writePhase = (phase) => {
+    try {
+      journal = writeRestoreJournal(userDataDir, { ...journal, phase });
+      return journal;
+    } catch (err) {
+      throw restoreRecoveryError(`could not persist recovery phase ${phase}: ${err.message}`);
+    }
+  };
+  const verifyUsable = async (dataDir, label, clusterUserDataDir = userDataDir) => {
+    try {
+      return await verifyRecoveredClusterUsable({
+        binDir, userDataDir, dataDir, password, expectedMajor: major, host, portStart, clusterUserDataDir,
+      });
+    } catch (err) {
+      throw restoreRecoveryError(`${label} could not be verified usable at ${dataDir}: ${err.message}`);
+    }
+  };
+  const renameVerified = async (source, dest, label) => {
+    let validation;
+    try {
+      validation = renameRestoreDirectorySync(source, dest, label);
+    } catch (err) {
+      throw restoreRecoveryError(err.message);
+    }
+    if (validation.state !== 'initialized' || validation.version !== major || binaryMajor !== major) {
+      throw restoreRecoveryError(`${label}: destination ${dest} is ${describe(validation)} after rename; expected initialized major ${major}`);
+    }
+    return validation;
+  };
+
+  if (journal.phase === 'backend-verified') {
+    assertInitialized(states.active, 'committed restored active directory');
+    if (states.prepared.state !== 'absent') {
+      throw restoreRecoveryError('journal is backend-verified but the prepared directory still exists');
+    }
+    if (states.preserved.state === 'initialized') assertInitialized(states.preserved, 'preserved original directory');
+    else if (states.preserved.state !== 'absent') throw restoreRecoveryError(`preserved directory is ${describe(states.preserved)}`);
+    await verifyUsable(activeDataDir, 'committed restored active directory');
+    clearRestoreJournal(userDataDir);
+    log(`Restore recovery committed backend-verified restore ${journal.operationId}; journal cleared.`);
+    return { recovered: true, action: 'committed-restored', password, journal };
+  }
+
+  if (!journal.hadActiveDirectory) {
+    throw restoreRecoveryError(
+      `journal operation ${journal.operationId} phase ${journal.phase} has no original active directory to roll back to; ` +
+      `prepared/restored directories were preserved for support (A=${describe(states.active)}, P=${describe(states.preserved)}, R=${describe(states.prepared)})`
+    );
+  }
+
+  if (states.active.state === 'initialized' && states.preserved.state === 'absent') {
+    assertInitialized(states.active, 'original active directory');
+    writePhase('original-restored');
+    await verifyUsable(activeDataDir, 'original active directory');
+    clearRestoreJournal(userDataDir);
+    log(`Restore recovery confirmed original database already active for ${journal.operationId}; journal cleared.`);
+    return { recovered: true, action: 'already-original', password, journal };
+  }
+
+  if (states.active.state === 'absent' && states.preserved.state === 'initialized' && states.prepared.state === 'initialized') {
+    assertInitialized(states.preserved, 'preserved original directory');
+    assertInitialized(states.prepared, 'prepared restore directory');
+    writePhase('recovering-original');
+    await stopRunningClusterIfNeeded({
+      binDir, userDataDir, dataDir: preservedDataDir, clusterUserDataDir: userDataDir,
+      password, host, portStart, label: 'preserved original directory',
+    });
+    await renameVerified(preservedDataDir, activeDataDir, 'preserved original -> active');
+    writePhase('original-restored');
+    await verifyUsable(activeDataDir, 'recovered original active directory');
+    clearRestoreJournal(userDataDir);
+    log(`Restore recovery rolled back ${journal.operationId} by restoring the preserved original database; journal cleared.`);
+    return { recovered: true, action: 'rolled-back-original', password, journal };
+  }
+
+  if (states.active.state === 'initialized' && states.preserved.state === 'initialized' && states.prepared.state === 'absent') {
+    assertInitialized(states.active, 'restored active directory');
+    assertInitialized(states.preserved, 'preserved original directory');
+    writePhase('recovering-original');
+    await stopRunningClusterIfNeeded({
+      binDir, userDataDir, dataDir: activeDataDir, clusterUserDataDir: userDataDir,
+      password, host, portStart, label: 'restored active directory',
+    });
+    await renameVerified(activeDataDir, preparedDataDir, 'restored active -> prepared');
+    await verifyUsable(preparedDataDir, 'rolled-back prepared directory', journal.preparedRoot);
+    await stopRunningClusterIfNeeded({
+      binDir, userDataDir, dataDir: preservedDataDir, clusterUserDataDir: userDataDir,
+      password, host, portStart, label: 'preserved original directory',
+    });
+    await renameVerified(preservedDataDir, activeDataDir, 'preserved original -> active');
+    writePhase('original-restored');
+    await verifyUsable(activeDataDir, 'recovered original active directory');
+    clearRestoreJournal(userDataDir);
+    log(`Restore recovery rolled back ${journal.operationId} to the preserved original database; journal cleared.`);
+    return { recovered: true, action: 'rolled-back-original', password, journal };
+  }
+
+  throw restoreRecoveryError(
+    `unexpected directory state for journal operation ${journal.operationId} phase ${journal.phase}: ` +
+    `A=${describe(states.active)} (${activeDataDir}), P=${describe(states.preserved)} (${preservedDataDir}), R=${describe(states.prepared)} (${preparedDataDir})`
+  );
+}
+
 // --- Top-level entry (future servers.js integration point) ---------------------
 
 async function ensureBundledPostgresInternal(options = {}) {
@@ -628,7 +1192,20 @@ async function ensureBundledPostgresInternal(options = {}) {
   const portStart = options.portStart || DEFAULT_PORT;
 
   fs.mkdirSync(userDataDir, { recursive: true });
-  const password = getOrLoadDbPassword(userDataDir, { dataDir });
+  let password = null;
+  const recoveryStart = Date.now();
+  if (!options.skipRestoreRecovery) {
+    const restoreRecovery = await recoverInterruptedRestoreSwitch({
+      binDir, userDataDir, major, host, portStart,
+    });
+    password = restoreRecovery.password || null;
+  }
+  markTiming('restore-recovery-check', recoveryStart);
+  const passwordStart = Date.now();
+  if (!password) {
+    password = getOrLoadDbPassword(userDataDir, { dataDir });
+  }
+  markTiming('password-load-or-create (incl. ACL)', passwordStart);
 
   const existing = await detectExistingManagedInstance({
     binDir, dataDir, userDataDir, user: APP_DB_USER, password, host, scanStartPort: portStart,
@@ -652,17 +1229,23 @@ async function ensureBundledPostgresInternal(options = {}) {
     };
   }
 
+  const initStart = Date.now();
   const initResult = await ensureInitialized({ binDir, dataDir, password, expectedMajor: major });
+  markTiming('ensure-initialized total', initStart);
 
   let lastError = null;
   for (let attempt = 0; attempt < 5; attempt++) {
     const preferred = readStoredPort(userDataDir) || portStart;
+    const portFindStart = Date.now();
     const port = await findFreePort(preferred);
+    markTiming(`find-free-port (chose ${port})`, portFindStart);
     try {
       const started = await startPostgres({ binDir, dataDir, userDataDir, port, host });
+      const identityStart = Date.now();
       const reportedDir = await verifyClusterIdentity({
         binDir, host, port, user: APP_DB_USER, password, expectedDataDir: dataDir,
       });
+      markTiming('verify-cluster-identity', identityStart);
       if (!reportedDir) {
         throw new Error('Started PostgreSQL failed cluster identity verification - refusing to use it');
       }
@@ -748,6 +1331,14 @@ module.exports = {
   stopPostgres,
   ensureAppDatabase,
   cleanupStartedInstance,
+  RESTORE_JOURNAL_FILENAME,
+  getRestoreJournalPath,
+  writeRestoreJournal,
+  readRestoreJournal,
+  clearRestoreJournal,
+  findRestoreArtifacts,
+  recoverInterruptedRestoreSwitch,
+  verifyRecoveredClusterUsable,
   acquireNamedLock,
   ensureBundledPostgres,
 };
