@@ -314,6 +314,13 @@ async function startServers(options = {}) {
             userDataDir,
             appVersion: APP_VERSION,
             candidates: legacyCandidatesFromEnv(),
+            // The bundled cluster itself is listening before detection runs;
+            // without this exclusion a fresh install on the default port 5433
+            // is mistaken for an unreachable-credential legacy server.
+            excludeEndpoints: [{
+              host: bundledDb.connection.host,
+              port: bundledDb.connection.port,
+            }],
             onProgress: (evt) => {
               const labels = {
                 detect: 'Checking for existing database…',

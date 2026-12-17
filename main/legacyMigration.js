@@ -152,14 +152,40 @@ function compareSnapshots(source, target) {
   return mismatches;
 }
 
+// Normalizes a host:port endpoint for self-exclusion comparison. Only an
+// exact host+port match excludes a candidate - the bundled cluster holds a
+// unique listening socket, so a match is definitive proof the candidate IS
+// our own instance, never a foreign server.
+function normalizeEndpoint(host, port) {
+  const h = (host || '127.0.0.1').trim().toLowerCase();
+  const p = Number(port);
+  if (!Number.isInteger(p) || p <= 0 || p > 65535) return null;
+  return `${h}:${p}`;
+}
+
+function excludedEndpointSet(excludeEndpoints) {
+  const set = new Set();
+  for (const ep of excludeEndpoints || []) {
+    if (!ep) continue;
+    const key = normalizeEndpoint(ep.host, ep.port);
+    if (key) set.add(key);
+  }
+  return set;
+}
+
 async function detectLegacyDatabase(options = {}) {
   const binDir = options.binDir || resolvePostgresBinDir(options);
   const candidates = options.candidates || buildDefaultLegacyCandidates();
+  const excluded = excludedEndpointSet(options.excludeEndpoints);
   const probed = [];
 
   for (const candidate of candidates) {
     const host = candidate.host || '127.0.0.1';
     const port = candidate.port;
+    if (excluded.has(normalizeEndpoint(host, port))) {
+      probed.push({ host, port, skipped: 'bundled-self' });
+      continue;
+    }
     const probeStart = Date.now();
     const reachable = await probeReady(binDir, host, port);
     markTiming(`legacy pg_isready ${host}:${port} (reachable=${reachable})`, probeStart);
@@ -364,7 +390,12 @@ async function migrateLegacyToBundled(options = {}) {
   };
 
   progress('detect', 'started');
-  const detection = await detectLegacyDatabase({ binDir, candidates: options.candidates, serverVersionProbe: options.serverVersionProbe });
+  const detection = await detectLegacyDatabase({
+    binDir,
+    candidates: options.candidates,
+    serverVersionProbe: options.serverVersionProbe,
+    excludeEndpoints: options.excludeEndpoints,
+  });
   if (detection.status === 'none-found') {
     progress('detect', 'none-found');
     return { status: 'no-legacy-found', probed: detection.probed };
