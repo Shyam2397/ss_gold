@@ -1,6 +1,6 @@
 {
   "name": "ss_gold",
-  "version": "2.4.9",
+  "version": "2.5.0",
   "packageManager": "yarn@1.22.22",
   "main": "main.js",
   "author": "Shyam Sundar",

@@ -39,7 +39,34 @@ const {
 //    tools; nothing credential-bearing is returned to IPC callers
 
 const MANUAL_PREFIX = 'manual-backup-';
+const IMPORTED_PREFIX = 'imported-';
 const KEEP_MANUAL_BACKUPS = 10;
+const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024; // 4 GB sanity cap for pen-drive imports
+
+// Core SS Gold tables and the columns the application cannot run without.
+// Mirrors REQUIRED_COLUMNS in server/src/models/migrations.js - duplicated
+// here because the main process must not load the server's pg pool module.
+const IMPORT_CORE_TABLES = [
+  'users', 'tokens', 'skin_tests', 'pure_exchange', 'entries',
+  'expense_master', 'expenses', 'cash_adjustments', 'company_details',
+];
+const IMPORT_REQUIRED_COLUMNS = {
+  users: ['id', 'username', 'password'],
+  tokens: ['id', 'token_no', 'date', 'time', 'amount', 'is_paid'],
+  skin_tests: ['token_no', 'date', 'time'],
+  pure_exchange: ['token_no', 'date', 'time'],
+  entries: ['id', 'code', 'name', 'phone_number', 'place'],
+  expense_master: ['id', 'expense_name'],
+  expenses: ['id', 'date', 'expense_type', 'amount'],
+  cash_adjustments: ['id', 'date', 'amount', 'adjustment_type'],
+  company_details: ['id', 'name'],
+};
+// Extra columns migrations v2+ index or otherwise require but inspectState
+// does not gate on. Without them the post-swap migration run would fail.
+const IMPORT_MIGRATION_REQUIRED_COLUMNS = {
+  tokens: ['code'],
+  skin_tests: ['code'],
+};
 
 const log = (...args) => console.log('[BackupRestore]', ...args);
 
@@ -96,8 +123,10 @@ function resolveBackupPath(backupDir, name) {
 
 function classifyBackup(name) {
   if (name.startsWith(MANUAL_PREFIX)) return 'manual';
+  if (name.startsWith(IMPORTED_PREFIX)) return 'imported';
   if (name.startsWith('pre-bundled-migration-')) return 'pre-bundled-migration';
   if (name.startsWith('pre-migration-')) return 'pre-migration';
+  if (name.startsWith('pre-import-safety-')) return 'pre-import-safety';
   return 'other';
 }
 
@@ -148,6 +177,12 @@ function readManifest(dumpPath) {
   return { manifest: parsed, issue: structuralIssues.length ? structuralIssues.join(',') : null };
 }
 
+// TOC sanity shared by manifest backups and foreign (pgAdmin) imports: the
+// archive must list the two most identifying SS Gold tables.
+function archiveHasCoreTables(tocText) {
+  return /TABLE public tokens/.test(tocText) && /TABLE public users/.test(tocText);
+}
+
 async function verifyBackupFile({ binDir, backupDir, name }) {
   const dumpPath = resolveBackupPath(backupDir, name);
   const issues = [];
@@ -161,18 +196,31 @@ async function verifyBackupFile({ binDir, backupDir, name }) {
   manifest = read.manifest;
   if (read.issue) issues.push(read.issue);
 
+  // Archive readability is assessed independently of the manifest so foreign
+  // pgAdmin Custom/Tar backups (which never have one) can still be classified.
+  let archiveOk = false;
+  let archiveHasCore = false;
+  if (exists) {
+    try {
+      const listing = await runProcess(binExe(binDir, 'pg_restore'), ['--list', dumpPath], { timeoutMs: 60000 });
+      archiveOk = typeof listing.stdout === 'string' && listing.stdout.trim().length > 0;
+      archiveHasCore = archiveHasCoreTables(listing.stdout);
+      if (manifest && !read.issue && !archiveHasCore) issues.push('archive-missing-expected-tables');
+    } catch (_) {
+      archiveOk = false;
+      if (manifest && !read.issue) issues.push('archive-unreadable');
+    }
+  }
+
   if (exists && manifest && !read.issue) {
     const actualSha = await sha256File(dumpPath);
     if (actualSha !== manifest.dumpSha256) issues.push('sha256-mismatch');
-    try {
-      const listing = await runProcess(binExe(binDir, 'pg_restore'), ['--list', dumpPath], { timeoutMs: 60000 });
-      if (!/TABLE public tokens/.test(listing.stdout) || !/TABLE public users/.test(listing.stdout)) {
-        issues.push('archive-missing-expected-tables');
-      }
-    } catch (_) {
-      issues.push('archive-unreadable');
-    }
   }
+
+  // A file is importable when it is a readable pg_restore archive containing
+  // the SS Gold core tables, regardless of manifest presence. Full schema and
+  // data verification still happens on the prepared cluster before any swap.
+  const importable = exists && archiveOk && archiveHasCore && !manifest;
 
   return {
     ok: issues.length === 0,
@@ -180,6 +228,209 @@ async function verifyBackupFile({ binDir, backupDir, name }) {
     kind: classifyBackup(name),
     issues,
     manifest: manifest || undefined,
+    importable,
+    archiveOk,
+  };
+}
+
+// ---- Foreign (pgAdmin / external) backup import --------------------------------
+//
+// A foreign backup is a pg_restore-readable archive (PostgreSQL Custom or Tar
+// format) WITHOUT an SS Gold manifest. It is staged into db-backups by
+// importBackupFile, previewed on an isolated throwaway cluster by
+// previewImportBackup, and finally swapped in by restoreBackup's import path -
+// which reuses the identical prepared-cluster + journaled-swap + rollback
+// machinery as normal restores. Plain SQL is not supported.
+
+// Content-based archive detection: a Custom-format dump starts with the
+// "PGDMP" magic, a Tar-format dump has "ustar" at offset 257. Extensions are
+// unreliable (pgAdmin/pg_dump output is often mislabeled .sql), so the bytes
+// decide. Plain-text SQL has neither signature and stays rejected.
+function detectArchiveFormat(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(512);
+    const read = fs.readSync(fd, buf, 0, 512, 0);
+    if (read >= 5 && buf.toString('latin1', 0, 5) === 'PGDMP') return 'custom';
+    if (read >= 262 && buf.toString('latin1', 257, 262) === 'ustar') return 'tar';
+    return null;
+  } catch (_) {
+    return null;
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) {} }
+  }
+}
+
+async function importBackupFile({ binDir, backupDir, sourcePath }) {
+  if (typeof sourcePath !== 'string' || !fs.existsSync(sourcePath)) {
+    throw new Error('Selected backup file does not exist.');
+  }
+  const stat = fs.statSync(sourcePath);
+  if (!stat.isFile() || stat.size === 0) throw new Error('Selected backup file is empty.');
+  if (stat.size > MAX_IMPORT_BYTES) {
+    throw new Error(`Backup file is too large to import (${Math.round(stat.size / 1024 / 1024)} MB > ${MAX_IMPORT_BYTES / 1024 / 1024} MB).`);
+  }
+  if (!detectArchiveFormat(sourcePath)) {
+    throw new Error('Selected file is not a PostgreSQL Custom or Tar backup archive. Plain SQL files are not supported.');
+  }
+  // Fail fast on unreadable archives before copying into userData.
+  const listing = await runProcess(binExe(binDir, 'pg_restore'), ['--list', sourcePath], { timeoutMs: 120000 });
+  if (!archiveHasCoreTables(String(listing.stdout || ''))) {
+    throw new Error('Selected file is not a readable SS Gold database backup (expected SS Gold tables were not found in the archive).');
+  }
+  fs.mkdirSync(backupDir, { recursive: true });
+  const name = `${IMPORTED_PREFIX}${Date.now()}-${crypto.randomBytes(4).toString('hex')}.dump`;
+  const dest = path.join(backupDir, name);
+  fs.copyFileSync(sourcePath, dest);
+  log(`Imported external backup staged: ${name} (${stat.size} bytes)`);
+  return { name, bytes: stat.size };
+}
+
+// Deep preflight on the RESTORED prepared cluster: schema compatibility, data
+// sanity (the same guards server migrations enforce), sequences, ownership.
+// Returns { ok, issues, companyName, counts } - never throws for data issues.
+async function verifyImportedSchema({ binDir, conn }) {
+  const issues = [];
+  const present = await listPresentTables(binDir, conn);
+  const presentSet = new Set(present);
+  const corePresent = IMPORT_CORE_TABLES.filter((t) => presentSet.has(t));
+  const isSSGold = corePresent.includes('users') && corePresent.includes('tokens') && corePresent.length >= 4;
+  if (!isSSGold) {
+    issues.push(`archive does not contain the SS Gold schema (core tables found: ${corePresent.join(', ') || 'none'})`);
+    return { ok: false, issues, companyName: null, counts: {}, corePresent };
+  }
+
+  // Required columns across all present core tables.
+  const colOut = await psqlQuery(binDir, conn, conn.database,
+    "SELECT string_agg(table_name||'.'||column_name, ',') FROM information_schema.columns WHERE table_schema='public'");
+  const haveCols = new Set(colOut ? colOut.split(',') : []);
+  for (const table of corePresent) {
+    for (const col of IMPORT_REQUIRED_COLUMNS[table] || []) {
+      if (!haveCols.has(`${table}.${col}`)) issues.push(`missing required column ${table}.${col}`);
+    }
+    for (const col of IMPORT_MIGRATION_REQUIRED_COLUMNS[table] || []) {
+      if (!haveCols.has(`${table}.${col}`)) issues.push(`missing column ${table}.${col} required by schema migrations`);
+    }
+  }
+
+  // Primary keys must already exist - migrations create indexes/triggers but
+  // never constraints, so a dump without them cannot be safely converged.
+  const pkOut = await psqlQuery(binDir, conn, conn.database,
+    "SELECT string_agg(table_name, ',') FROM information_schema.table_constraints WHERE table_schema='public' AND constraint_type='PRIMARY KEY'");
+  const havePks = new Set(pkOut ? pkOut.split(',') : []);
+  for (const table of corePresent) {
+    if (!havePks.has(table)) issues.push(`missing PRIMARY KEY on ${table}`);
+  }
+
+  // Ownership: --no-owner/--no-privileges must leave every core table owned by
+  // the bundled superuser, never by a foreign role from the source cluster.
+  const ownerOut = await psqlQuery(binDir, conn, conn.database,
+    "SELECT string_agg(tablename||'='||tableowner, ',') FROM pg_tables WHERE schemaname='public'");
+  const owners = new Map((ownerOut ? ownerOut.split(',') : []).map((kv) => kv.split('=')));
+  for (const table of corePresent) {
+    const owner = owners.get(table);
+    if (owner !== 'ss_gold') issues.push(`${table} is owned by '${owner || 'unknown'}' instead of ss_gold`);
+  }
+
+  // Data sanity - mirrors inspectState() guards in server migrations so a bad
+  // dump can never reach the swap and brick startup.
+  if (presentSet.has('tokens')) {
+    const bad = await psqlQuery(binDir, conn, conn.database,
+      'SELECT count(*) FROM tokens WHERE is_paid IS NULL OR is_paid NOT IN (0, 1)');
+    if (bad !== '0') issues.push(`${bad} token row(s) have is_paid outside (0,1)`);
+  }
+  for (const child of ['skin_tests', 'pure_exchange']) {
+    if (presentSet.has(child) && presentSet.has('tokens')) {
+      const orphans = await psqlQuery(binDir, conn, conn.database,
+        `SELECT count(*) FROM ${child} c WHERE NOT EXISTS (SELECT 1 FROM tokens t WHERE t.token_no = c.token_no)`);
+      if (orphans !== '0') issues.push(`${orphans} ${child} row(s) reference a token_no missing from tokens`);
+    }
+  }
+
+  // Sequences: every nextval-backed column must have a sequence whose next
+  // value cannot collide with existing data (pg_dump -Fc carries setval, but a
+  // hand-made or truncated dump might not).
+  const seqOut = await psqlQuery(binDir, conn, conn.database,
+    `SELECT c.table_name||'|'||c.column_name||'|'||pg_get_serial_sequence('public.'||c.table_name, c.column_name)
+     FROM information_schema.columns c
+     WHERE c.table_schema='public' AND c.column_default LIKE 'nextval(%'`);
+  for (const row of (seqOut ? seqOut.split('\n') : [])) {
+    const [table, column, seqRaw] = row.split('|');
+    const seq = (seqRaw || '').trim();
+    if (!seq) continue;
+    const seqIdent = seq.split('.').map((p) => `"${p.replace(/"/g, '""')}"`).join('.');
+    const seqState = await psqlQuery(binDir, conn, conn.database,
+      `SELECT is_called||'|'||last_value FROM ${seqIdent}`).catch(() => null);
+    const maxOut = await psqlQuery(binDir, conn, conn.database,
+      `SELECT COALESCE(max("${column.replace(/"/g, '""')}"),0) FROM "${table.replace(/"/g, '""')}"`).catch(() => null);
+    if (seqState === null || maxOut === null) { issues.push(`could not verify sequence for ${table}.${column}`); continue; }
+    const [isCalled, lastValue] = seqState.split('|');
+    const maxId = Number(maxOut);
+    const nextValue = (isCalled === 't' || isCalled === 'true') ? Number(lastValue) + 1 : Number(lastValue);
+    if (!Number.isFinite(nextValue) || nextValue <= maxId) {
+      issues.push(`sequence for ${table}.${column} is stale (next=${nextValue}, max existing=${maxId})`);
+    }
+  }
+
+  // Counts + company identity for the user confirmation dialog.
+  const counts = {};
+  for (const table of ['entries', 'tokens', 'skin_tests', 'pure_exchange', 'expenses', 'cash_adjustments', 'users']) {
+    if (!presentSet.has(table)) continue;
+    try { counts[table] = Number(await psqlQuery(binDir, conn, conn.database, `SELECT count(*) FROM ${table}`)); } catch (_) {}
+  }
+  let companyName = null;
+  if (presentSet.has('company_details')) {
+    try { companyName = (await psqlQuery(binDir, conn, conn.database, 'SELECT name FROM company_details WHERE id = 1')) || null; } catch (_) {}
+  }
+
+  return { ok: issues.length === 0, issues, companyName, counts, corePresent };
+}
+
+// Preview an imported backup: restore it into a disposable prepared cluster,
+// run the full schema/data preflight, then tear the cluster down. The directory
+// name deliberately does NOT match postgres-data-restore-<digits> so a crash
+// mid-preview can never be mistaken for an interrupted journaled restore.
+async function previewImportBackup({ binDir, backupDir, userDataDir, name, activeConnection, portStart = 55450 }) {
+  validateBackupFileName(name);
+  const verification = await verifyBackupFile({ binDir, backupDir, name });
+  if (!verification.importable) {
+    throw new Error(`Backup is not importable (${(verification.issues || []).join(', ') || 'archive check failed'}).`);
+  }
+  const password = getOrLoadDbPassword(userDataDir, { dataDir: getPostgresDataDir(userDataDir, BUNDLED_PG_MAJOR) });
+  const ts = Date.now();
+  const preparedRoot = path.join(userDataDir, `postgres-data-import-preview-${ts}`);
+  const preparedDataDir = getPostgresDataDir(preparedRoot, BUNDLED_PG_MAJOR);
+  await ensureInitialized({ binDir, dataDir: preparedDataDir, password, expectedMajor: BUNDLED_PG_MAJOR });
+  const port = await findFreePort(portStart);
+  const preparedConn = { host: '127.0.0.1', port, user: 'ss_gold', password, database: activeConnection.database };
+  await startPostgres({ binDir, dataDir: preparedDataDir, userDataDir: preparedRoot, port });
+  let report = null;
+  let failure = null;
+  try {
+    await ensureAppDatabase({
+      binDir, host: '127.0.0.1', port, user: 'ss_gold', password, databaseName: activeConnection.database,
+    });
+    await restoreIntoBundledTarget({
+      binDir, target: preparedConn, targetDatabase: activeConnection.database,
+      dumpFile: resolveBackupPath(backupDir, name),
+    });
+    report = await verifyImportedSchema({ binDir, conn: preparedConn });
+    if (!report.ok) failure = new Error(`Imported data failed verification:\n- ${report.issues.join('\n- ')}`);
+  } catch (err) {
+    failure = err;
+  }
+  try {
+    await stopPostgres({ binDir, dataDir: preparedDataDir, userDataDir: preparedRoot, port, user: 'ss_gold', password });
+  } catch (_) { /* best effort - dir is removed below anyway */ }
+  try { fs.rmSync(preparedRoot, { recursive: true, force: true }); } catch (_) {}
+  if (failure) throw failure;
+  return {
+    name,
+    companyName: report.companyName,
+    counts: report.counts,
+    coreTables: report.corePresent.length,
+    sizeBytes: fs.statSync(resolveBackupPath(backupDir, name)).size,
   };
 }
 
@@ -209,6 +460,7 @@ async function listBackups({ binDir, backupDir }) {
       bytes: stat.size,
       modifiedAt: stat.mtime.toISOString(),
       verified: verification.ok,
+      importable: verification.importable === true,
       issues: verification.issues,
       ...summarizeManifest(verification.manifest),
     });
@@ -265,7 +517,7 @@ async function createManualBackup({ binDir, connection, backupDir, appVersion, k
 
 async function restoreBackup({
   binDir, backupDir, userDataDir, name, activeConnection, hooks,
-  portStart = 55450, onProgress,
+  portStart = 55450, onProgress, appVersion,
 }) {
   validateBackupFileName(name);
   const progress = (phase) => {
@@ -275,15 +527,24 @@ async function restoreBackup({
   };
   return withOperation('restore', async () => {
     const verification = await verifyBackupFile({ binDir, backupDir, name });
-    if (!verification.ok) {
-      throw new Error(`Backup verification failed (${verification.issues.join(', ')}). Restore refused; active database unchanged.`);
+    // Foreign pgAdmin imports have no manifest: they are accepted only when
+    // the archive itself is readable and contains the SS Gold core tables.
+    // Everything downstream (prepared cluster, schema preflight, journaled
+    // swap, rollback) is identical to a normal verified restore.
+    const isImport = !verification.manifest;
+    if (isImport ? !verification.importable : !verification.ok) {
+      const why = isImport
+        ? `not a readable SS Gold archive (${(verification.issues || []).join(', ') || 'archive check failed'})`
+        : `verification failed (${verification.issues.join(', ')})`;
+      throw new Error(`Backup ${why}. Restore refused; active database unchanged.`);
     }
-    const manifest = verification.manifest;
-    if (manifest.source.database !== activeConnection.database) {
+    const manifest = verification.manifest || null;
+    if (manifest && manifest.source.database !== activeConnection.database) {
       throw new Error(
         `Backup database identity mismatch: backup is from database '${manifest.source.database}', active database is '${activeConnection.database}'. Restore refused.`
       );
     }
+    let importReport = null;
     progress('prepare');
 
     const ts = Date.now();
@@ -306,14 +567,26 @@ async function restoreBackup({
         dumpFile: resolveBackupPath(backupDir, name),
       });
       progress('verify');
-      const present = await listPresentTables(binDir, preparedConn);
-      const restoredSnap = await captureLegacySnapshot(binDir, { ...preparedConn, __presentTables: present });
-      const mismatches = compareSnapshots(manifest.snapshot, restoredSnap);
-      if (mismatches.length > 0) {
-        throw new Error(
-          `Post-restore verification FAILED:\n- ${mismatches.join('\n- ')}\n` +
-          'Active database unchanged; prepared cluster preserved for inspection.'
-        );
+      if (manifest) {
+        const present = await listPresentTables(binDir, preparedConn);
+        const restoredSnap = await captureLegacySnapshot(binDir, { ...preparedConn, __presentTables: present });
+        const mismatches = compareSnapshots(manifest.snapshot, restoredSnap);
+        if (mismatches.length > 0) {
+          throw new Error(
+            `Post-restore verification FAILED:\n- ${mismatches.join('\n- ')}\n` +
+            'Active database unchanged; prepared cluster preserved for inspection.'
+          );
+        }
+      } else {
+        // Import path: deep schema/data/sequence/ownership preflight instead
+        // of manifest snapshot comparison (no source snapshot exists).
+        importReport = await verifyImportedSchema({ binDir, conn: preparedConn });
+        if (!importReport.ok) {
+          throw new Error(
+            `Imported data failed schema/data verification:\n- ${importReport.issues.join('\n- ')}\n` +
+            'Active database unchanged; prepared cluster preserved for inspection.'
+          );
+        }
       }
     } catch (err) {
       try {
@@ -331,6 +604,29 @@ async function restoreBackup({
       port, user: 'ss_gold', password,
     });
     preparedStopped = true;
+
+    // Imports only: while the active cluster is still running, take a verified
+    // SS Gold backup of the CURRENT data before any swap. If anything goes
+    // wrong afterwards the customer has both the preserved directory and a
+    // restorable backup.
+    if (isImport) {
+      progress('safety-backup');
+      const activePresent = await listPresentTables(binDir, activeConnection);
+      const activeSnap = await captureLegacySnapshot(binDir, { ...activeConnection, __presentTables: activePresent });
+      let activeVersion = null;
+      try { activeVersion = await psqlQuery(binDir, activeConnection, activeConnection.database, 'SHOW server_version'); } catch (_) {}
+      const safety = await backupLegacyDatabase({
+        binDir,
+        source: { ...activeConnection, serverVersion: activeVersion },
+        backupDir,
+        appVersion: appVersion || null,
+        snapshot: activeSnap,
+        filePrefix: 'pre-import-safety',
+        kind: 'pre-import-safety',
+      });
+      if (importReport) importReport.safetyBackup = path.basename(safety.dumpFile);
+      log(`Pre-import safety backup verified: ${path.basename(safety.dumpFile)}`);
+    }
 
     progress('switch');
     const activeDir = getPostgresDataDir(userDataDir, BUNDLED_PG_MAJOR);
@@ -412,16 +708,26 @@ async function restoreBackup({
     progress('done');
     const preservedExists = fs.existsSync(preservedDir);
     log(`Restore complete from ${name}; previous active data preserved${preservedExists ? ` at ${preservedDir}` : ''}.`);
-    return { status: 'restored', backupFile: name, preservedDir: preservedExists ? preservedDir : null };
+    return {
+      status: 'restored',
+      backupFile: name,
+      preservedDir: preservedExists ? preservedDir : null,
+      ...(isImport && importReport ? { import: importReport } : {}),
+    };
   });
 }
 
 module.exports = {
   MANUAL_PREFIX,
+  IMPORTED_PREFIX,
   KEEP_MANUAL_BACKUPS,
+  MAX_IMPORT_BYTES,
   validateBackupFileName,
   classifyBackup,
   verifyBackupFile,
+  importBackupFile,
+  verifyImportedSchema,
+  previewImportBackup,
   listBackups,
   createManualBackup,
   pruneVerifiedManualBackups,

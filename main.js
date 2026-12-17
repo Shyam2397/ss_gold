@@ -11,11 +11,47 @@ if (!app.isPackaged) {
   app.setPath('userData', path.join(app.getPath('appData'), 'ss_gold-dev'));
 }
 
+// Test-only hook: SSG_USERDATA_DIR redirects userData to a disposable
+// directory (e.g. automated/UI testing against a throwaway profile). Opt-in
+// via environment variable only - normal runs never set it, so customer
+// behavior is unchanged. Must run before any module reads
+// app.getPath('userData'). Fails closed on invalid input: the path must be
+// absolute and must not resolve to (or inside) the real production profile.
+const userDataOverride = process.env.SSG_USERDATA_DIR || '';
+let userDataOverrideInfo = null;
+if (userDataOverride) {
+  const resolvedOverride = path.resolve(userDataOverride);
+  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const productionUserData = norm(path.resolve(path.join(app.getPath('appData'), 'ss_gold')));
+  const candidate = norm(resolvedOverride);
+  const isAbsolute = path.isAbsolute(userDataOverride);
+  const insideProduction =
+    candidate === productionUserData || candidate.startsWith(productionUserData + path.sep);
+  if (!isAbsolute || insideProduction) {
+    console.error(
+      `[userData] SSG_USERDATA_DIR rejected: path must be absolute and outside the production profile ` +
+      `(got "${resolvedOverride}", production="${productionUserData}")`
+    );
+    process.exit(1);
+  }
+  app.setPath('userData', resolvedOverride);
+  userDataOverrideInfo = { path: resolvedOverride, production: false };
+}
+
 // Add logging utility
 const log = require('electron-log');
 log.transports.file.level = 'info';
 log.info('App starting...');
 log.info(`app.isPackaged: ${app.isPackaged}`);
+{
+  const effective = app.getPath('userData');
+  const disposable = Boolean(userDataOverrideInfo) || !app.isPackaged;
+  log.info(`userData path: ${effective}`);
+  log.info(
+    `userData mode: ${userDataOverrideInfo ? 'TEST-OVERRIDE (disposable)' : app.isPackaged ? 'PRODUCTION' : 'dev (ss_gold-dev)'}` +
+    ` | profile: ${disposable ? 'disposable' : 'PRODUCTION'}`
+  );
+}
 
 // Enable garbage collection exposure
 app.commandLine.appendSwitch('js-flags', '--expose-gc');

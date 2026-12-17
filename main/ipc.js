@@ -266,6 +266,7 @@ function registerIpcHandlers() {
         userDataDir: app.getPath('userData'),
         name,
         activeConnection: connection,
+        appVersion: APP_VERSION_FOR_BACKUP,
         hooks: {
           stopActive: () => shutdownBackendAndBundledPostgres(),
           startBackend: (opts) => startServers(opts || {}),
@@ -274,6 +275,55 @@ function registerIpcHandlers() {
       return { success: true, ...result };
     } catch (error) {
       log.error('backup-restore failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  // Import an external pgAdmin Custom/Tar backup: the main process owns the
+  // file picker and stages a validated copy into db-backups. The renderer
+  // never supplies a filesystem path.
+  ipcMain.handle('backup-import', async () => {
+    try {
+      const picked = await dialog.showOpenDialog({
+        title: 'Select Old SS Gold Database Backup',
+        properties: ['openFile'],
+        filters: [{ name: 'PostgreSQL backup', extensions: ['backup', 'dump', 'sql'] }],
+      });
+      if (picked.canceled || !picked.filePaths || !picked.filePaths[0]) {
+        return { success: true, canceled: true };
+      }
+      const result = await backupRestore.importBackupFile({
+        binDir: resolvePostgresBinDir(),
+        backupDir: backupDirPath(),
+        sourcePath: picked.filePaths[0],
+      });
+      return { success: true, ...result };
+    } catch (error) {
+      log.error('backup-import failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  // Preflight an imported backup on a disposable cluster and return the
+  // company identity + record counts for the confirmation dialog. Nothing is
+  // restored into the active database by this call.
+  ipcMain.handle('backup-import-preview', async (_event, name) => {
+    try {
+      backupRestore.validateBackupFileName(name);
+      const connection = activeConnection();
+      if (!connection) {
+        return { success: false, error: 'Bundled database is not active in this session (packaged mode required).' };
+      }
+      const result = await backupRestore.previewImportBackup({
+        binDir: resolvePostgresBinDir(),
+        backupDir: backupDirPath(),
+        userDataDir: app.getPath('userData'),
+        name,
+        activeConnection: connection,
+      });
+      return { success: true, ...result };
+    } catch (error) {
+      log.error('backup-import-preview failed:', error.message);
       return { success: false, error: error.message };
     }
   });

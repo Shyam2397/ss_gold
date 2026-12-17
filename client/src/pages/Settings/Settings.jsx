@@ -116,6 +116,8 @@ const Settings = () => {
             onVerify={databaseBackup.verifyBackup}
             onRestore={databaseBackup.restoreBackup}
             onReload={databaseBackup.load}
+            onImport={databaseBackup.importBackup}
+            onPreviewImport={databaseBackup.previewImport}
           />
         )}
 

@@ -24,9 +24,21 @@ const formatDate = (iso) => {
 
 const KIND_LABELS = {
   manual: "Manual",
+  imported: "Imported (pgAdmin)",
   "pre-migration": "Pre-migration",
   "pre-bundled-migration": "Pre-upgrade",
+  "pre-import-safety": "Pre-import safety",
   other: "Backup",
+};
+
+const COUNT_LABELS = {
+  entries: "Customers",
+  tokens: "Tokens",
+  skin_tests: "Skin tests",
+  pure_exchange: "Pure exchange",
+  expenses: "Expenses",
+  cash_adjustments: "Cash adjustments",
+  users: "Users",
 };
 
 const DatabaseBackupPanel = ({
@@ -39,10 +51,30 @@ const DatabaseBackupPanel = ({
   onVerify,
   onRestore,
   onReload,
+  onImport,
+  onPreviewImport,
 }) => {
   const [confirmingName, setConfirmingName] = useState(null);
+  const [importPreview, setImportPreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const busyAny = Boolean(busy);
   const confirming = backups.find((b) => b.name === confirmingName) || null;
+
+  const handleRestoreClick = async (backup) => {
+    if (backup.importable && !backup.verified) {
+      setPreviewLoading(true);
+      try {
+        const preview = await onPreviewImport(backup.name);
+        setImportPreview(preview);
+      } catch (error) {
+        // surfaced via showMessage inside the hook caller; keep panel state clean
+      } finally {
+        setPreviewLoading(false);
+      }
+      return;
+    }
+    setConfirmingName(backup.name);
+  };
 
   return (
     <div id="database-settings-panel" role="tabpanel" className="animate-slideIn space-y-4">
@@ -90,6 +122,14 @@ const DatabaseBackupPanel = ({
               <FiSave className="w-4 h-4" />
               {busy === "create" ? "Creating backup…" : "Create Backup"}
             </button>
+            <button
+              onClick={onImport}
+              disabled={!isElectronEnv || !bundledActive || busyAny}
+              className="flex items-center gap-2 px-4 py-2 rounded-lg border border-amber-400 text-amber-800 text-sm font-semibold hover:bg-amber-50 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <FiDatabase className="w-4 h-4" />
+              {busy === "import" ? "Importing…" : "Import Old Database Backup"}
+            </button>
             <p className="text-xs text-gray-500">
               Keeps the latest 10 verified manual backups. Pre-migration backups are always preserved.
             </p>
@@ -103,6 +143,46 @@ const DatabaseBackupPanel = ({
               Only restore when you are sure this is the correct company backup below.
             </p>
           </div>
+
+          {importPreview && (
+            <div className="p-4 rounded-lg border-2 border-orange-300 bg-orange-50 space-y-3">
+              <div className="flex items-center gap-2 text-orange-800 font-semibold">
+                <FiAlertTriangle className="w-5 h-5" />
+                Confirm import — this REPLACES the current database after verification
+              </div>
+              <div className="text-sm text-orange-900 space-y-1">
+                <p><span className="font-medium">File:</span> {importPreview.name}</p>
+                <p><span className="font-medium">Source company:</span> {importPreview.companyName || "—"}</p>
+                <p><span className="font-medium">Size:</span> {formatBytes(importPreview.sizeBytes)}</p>
+                <p><span className="font-medium">Records found:</span>{" "}
+                  {Object.entries(importPreview.counts || {})
+                    .map(([k, v]) => `${COUNT_LABELS[k] || k}: ${v}`)
+                    .join(" · ") || "—"}
+                </p>
+                <p className="text-xs text-orange-800">
+                  This is an external pgAdmin backup. The app will verify the data, take a safety
+                  backup of the current database, then replace it. Schema migrations run automatically
+                  on first start. Your current database is preserved and can be recovered by support.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => { onRestore(importPreview.name); setImportPreview(null); }}
+                  disabled={busyAny}
+                  className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {busy === `restore:${importPreview.name}` ? "Restoring…" : "Confirm Import & Replace"}
+                </button>
+                <button
+                  onClick={() => setImportPreview(null)}
+                  disabled={busyAny}
+                  className="px-4 py-2 rounded-lg border border-orange-300 text-orange-800 text-sm font-medium hover:bg-orange-100 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           {confirming && (
             <div className="p-4 rounded-lg border-2 border-red-300 bg-red-50 space-y-3">
@@ -181,12 +261,18 @@ const DatabaseBackupPanel = ({
                     {busy === `verify:${backup.name}` ? "Verifying…" : "Verify"}
                   </button>
                   <button
-                    onClick={() => setConfirmingName(backup.name)}
-                    disabled={!isElectronEnv || !bundledActive || busyAny || !backup.verified}
-                    title={backup.verified ? "Restore this backup" : "Only verified backups can be restored"}
+                    onClick={() => handleRestoreClick(backup)}
+                    disabled={!isElectronEnv || !bundledActive || busyAny || (!backup.verified && !backup.importable) || previewLoading}
+                    title={
+                      backup.verified
+                        ? "Restore this backup"
+                        : backup.importable
+                          ? "Preview and restore this imported backup"
+                          : "Only verified or importable backups can be restored"
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Restore
+                    {previewLoading && backup.importable && !backup.verified ? "Checking…" : "Restore"}
                   </button>
                 </div>
               </div>

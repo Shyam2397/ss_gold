@@ -109,6 +109,15 @@ async function restoreBackup(name, confirm) {
   return ipcRenderer.invoke('backup-restore', { name, confirm });
 }
 
+// External pgAdmin backup import (main-process file picker; no path from renderer)
+async function importBackup() {
+  return ipcRenderer.invoke('backup-import');
+}
+
+async function previewImport(name) {
+  return ipcRenderer.invoke('backup-import-preview', name);
+}
+
 // Expose protected methods that allow the renderer process to use
 // the ipcRenderer without exposing the entire object
 contextBridge.exposeInMainWorld(
@@ -157,6 +166,8 @@ contextBridge.exposeInMainWorld(
     createBackup: () => createBackup(),
     verifyBackup: (name) => verifyBackup(name),
     restoreBackup: (name, confirm) => restoreBackup(name, confirm),
+    importBackup: () => importBackup(),
+    previewImport: (name) => previewImport(name),
     // License status (read-only; verification happens in the main process)
     getLicenseStatus: () => ipcRenderer.invoke('license-status'),
     // Check if we're running in Electron

@@ -90,6 +90,40 @@ export const useDatabaseBackup = ({ showMessage }) => {
     }
   }, [isElectronEnv, busy, load, showMessage]);
 
+  // External pgAdmin backup import: opens the main-process file picker,
+  // validates the archive, and stages a copy into db-backups.
+  const importBackup = useCallback(async () => {
+    if (!isElectronEnv || busy) return;
+    setBusy("import");
+    try {
+      const result = await window.electron.importBackup();
+      if (result?.canceled) return;
+      if (result?.success) {
+        showMessage("success", "Backup imported. Review it below, then use Restore.");
+        await load();
+      } else {
+        showMessage("error", result?.error || "Import failed");
+      }
+    } catch (error) {
+      showMessage("error", `Import failed: ${error.message}`);
+    } finally {
+      setBusy(null);
+    }
+  }, [isElectronEnv, busy, load, showMessage]);
+
+  // Preflight an imported backup on a disposable cluster; resolves with the
+  // company identity and record counts for the confirmation dialog.
+  const previewImport = useCallback(async (name) => {
+    try {
+      const result = await window.electron.previewImport(name);
+      if (result?.success) return result;
+      throw new Error(result?.error || "Backup preview failed");
+    } catch (error) {
+      showMessage("error", `Backup preview failed: ${error.message}`);
+      throw error;
+    }
+  }, [showMessage]);
+
   return {
     isElectronEnv,
     backups,
@@ -100,5 +134,7 @@ export const useDatabaseBackup = ({ showMessage }) => {
     createBackup,
     verifyBackup,
     restoreBackup,
+    importBackup,
+    previewImport,
   };
 };
