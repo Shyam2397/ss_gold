@@ -13,7 +13,8 @@
     "prebuild": "if exist dist ( rmdir /s /q dist )",
     "build:server": "esbuild server/server.js --bundle --platform=node --target=node22 --format=cjs --outfile=server/dist/server.bundle.js --external:pg-native --external:pg-cloudflare --log-level=warning",
     "prepare:postgres": "node scripts/prepare-postgres-runtime.mjs",
-    "build": "yarn prepare:postgres && yarn build:server && electron-builder",
+    "prepare:license": "node scripts/prepare-license-key.mjs",
+    "build": "yarn prepare:postgres && yarn prepare:license && yarn build:server && electron-builder",
     "postinstall": "cd server && yarn install"
   },
   "dependencies": {
@@ -60,6 +61,8 @@
       "preload.js",
       "splash-preload.js",
       "splash.html",
+      "activation-preload.js",
+      "activation.html",
       "client/src/asset/splashBG.png",
       "client/dist/**/*",
       "node_modules/pdf-to-printer/**/*",

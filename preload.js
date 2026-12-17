@@ -157,6 +157,8 @@ contextBridge.exposeInMainWorld(
     createBackup: () => createBackup(),
     verifyBackup: (name) => verifyBackup(name),
     restoreBackup: (name, confirm) => restoreBackup(name, confirm),
+    // License status (read-only; verification happens in the main process)
+    getLicenseStatus: () => ipcRenderer.invoke('license-status'),
     // Check if we're running in Electron
     isElectron: true
   }

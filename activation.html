@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(160deg, #FFF7E6 0%, #FFE9C2 55%, #FFD98A 100%);
+            color: #78350f;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            padding: 32px;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        .card {
+            width: 100%;
+            max-width: 440px;
+            background: rgba(255, 255, 255, 0.96);
+            border-radius: 20px;
+            box-shadow: 0 12px 32px rgba(180, 83, 9, 0.15);
+            padding: 36px 32px 32px;
+            text-align: center;
+        }
+        .logo {
+            width: 110px;
+            height: 82px;
+            object-fit: contain;
+            margin-bottom: 8px;
+        }
+        h1 {
+            font-size: 24px;
+            font-weight: 800;
+            margin: 4px 0 6px;
+            background: linear-gradient(to right, #C69A32 0%, #FFD700 30%, #FFD700 70%, #C69A32 100%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .subtitle {
+            font-size: 14px;
+            color: #92400e;
+            margin-bottom: 22px;
+            line-height: 1.5;
+        }
+        .btn {
+            display: inline-block;
+            width: 100%;
+            padding: 13px 18px;
+            border: none;
+            border-radius: 12px;
+            font-size: 15px;
+            font-weight: 700;
+            cursor: pointer;
+            background: linear-gradient(135deg, #d97706, #b45309);
+            color: #fff;
+            box-shadow: 0 4px 14px rgba(217, 119, 6, 0.35);
+            transition: transform 0.05s ease, filter 0.15s ease;
+        }
+        .btn:hover { filter: brightness(1.06); }
+        .btn:active { transform: translateY(1px); }
+        .btn.secondary {
+            background: #fef3c7;
+            color: #92400e;
+            box-shadow: none;
+            border: 1px solid #fcd34d;
+        }
+        .btn:disabled { opacity: 0.6; cursor: default; }
+        .status {
+            margin-top: 18px;
+            font-size: 13.5px;
+            line-height: 1.5;
+            min-height: 20px;
+            border-radius: 10px;
+            padding: 10px 12px;
+        }
+        .status.info { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+        .status.error { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+        .status.success { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
+        .license-info {
+            margin-top: 14px;
+            background: #fffbeb;
+            border: 1px solid #fde68a;
+            border-radius: 10px;
+            padding: 12px;
+            font-size: 13.5px;
+            color: #78350f;
+            text-align: left;
+            line-height: 1.6;
+            display: none;
+        }
+        .license-info .row { display: flex; justify-content: space-between; gap: 12px; }
+        .license-info .label { color: #a16207; font-weight: 600; }
+        .machine-hash {
+            margin-top: 16px;
+            font-size: 11px;
+            color: #b45309;
+            word-break: break-all;
+            opacity: 0.8;
+        }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <img id="logo" class="logo" alt="SS GOLD" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
+        <h1>SS GOLD</h1>
+
+        <div id="activate-view">
+            <div class="subtitle">
+                This PC needs a valid SS Gold license to continue.<br>
+                Select the license file (.lic) provided with your purchase.
+            </div>
+            <button id="pick-btn" class="btn">Select License File</button>
+            <div id="status" class="status info hidden"></div>
+            <div id="machine-hash" class="machine-hash"></div>
+        </div>
+
+        <div id="success-view" class="hidden">
+            <div class="subtitle" style="color:#166534; font-weight:600;">License activated successfully</div>
+            <div id="license-info" class="license-info"></div>
+            <button id="continue-btn" class="btn" style="margin-top:18px;">Start SS Gold</button>
+        </div>
+    </div>
+
+    <script>
+        const statusEl = document.getElementById('status');
+        const pickBtn = document.getElementById('pick-btn');
+        const activateView = document.getElementById('activate-view');
+        const successView = document.getElementById('success-view');
+        const licenseInfoEl = document.getElementById('license-info');
+        const machineHashEl = document.getElementById('machine-hash');
+        const logo = document.getElementById('logo');
+
+        function showStatus(kind, text) {
+            statusEl.className = 'status ' + kind;
+            statusEl.textContent = text;
+            statusEl.classList.remove('hidden');
+        }
+        function clearStatus() {
+            statusEl.classList.add('hidden');
+            statusEl.textContent = '';
+        }
+
+        function escapeHtml(value) {
+            return String(value == null ? '' : value)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function showSuccess(license) {
+            licenseInfoEl.style.display = 'block';
+            licenseInfoEl.innerHTML =
+                '<div class="row"><span class="label">Licensed to</span><span>' + escapeHtml(license.customerName) + '</span></div>' +
+                '<div class="row"><span class="label">Company</span><span>' + escapeHtml(license.companyName) + '</span></div>' +
+                '<div class="row"><span class="label">License</span><span>' + escapeHtml(license.licenseId) + '</span></div>';
+            activateView.classList.add('hidden');
+            successView.classList.remove('hidden');
+        }
+
+        async function refreshStatus() {
+            try {
+                const status = await window.licenseAPI.getStatus();
+                if (status && status.machineHash) {
+                    machineHashEl.textContent = 'Machine ID: ' + status.machineHash;
+                }
+                if (status && !status.proceed && status.message) {
+                    showStatus('error', status.message);
+                }
+            } catch (_) {
+                // Status is advisory only; activation still works without it.
+            }
+        }
+
+        pickBtn.addEventListener('click', async () => {
+            pickBtn.disabled = true;
+            clearStatus();
+            showStatus('info', 'Waiting for file selection...');
+            try {
+                const result = await window.licenseAPI.activate();
+                if (!result || !result.ok) {
+                    showStatus('error', 'Activation failed. Please try again or contact support.');
+                    return;
+                }
+                if (result.activated && result.license) {
+                    showSuccess(result.license);
+                    return;
+                }
+                if (result.code === 'file-canceled') {
+                    clearStatus();
+                } else {
+                    showStatus('error', result.message || 'Activation failed. Please try again.');
+                }
+            } catch (err) {
+                showStatus('error', 'Activation failed. Please try again or contact support.');
+            } finally {
+                pickBtn.disabled = false;
+            }
+        });
+
+        document.getElementById('continue-btn').addEventListener('click', async () => {
+            try {
+                await window.licenseAPI.continue();
+            } catch (_) {
+                // Window will close / app proceeds regardless.
+            }
+        });
+
+        // Best-effort logo: reuse the main window logo path if exposed later;
+        // the placeholder keeps branding intact either way.
+        document.addEventListener('DOMContentLoaded', refreshStatus);
+    </script>
+</body>
+</html>

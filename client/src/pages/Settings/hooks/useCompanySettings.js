@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getApi } from "../../../services/api";
 import { useCompanyDetails as useCompanyDetailsContext } from "../../../context/CompanyDetailsContext";
 import { DEFAULT_COMPANY_DETAILS } from "../constants";
 import { fileToDataUrl, resizeImageDataUrl, MAX_LOGO_SIZE } from "../utils/imageUtils";
+import { evaluateCompanyBinding } from "../../../../../shared/companyBinding.mjs";
 
 export const useCompanySettings = (showMessage) => {
   const { updateCompanyDetails } = useCompanyDetailsContext();
   const [companyDetails, setCompanyDetails] = useState(DEFAULT_COMPANY_DETAILS);
   const [savedCompanyDetails, setSavedCompanyDetails] = useState(DEFAULT_COMPANY_DETAILS);
   const [companySaveStatus, setCompanySaveStatus] = useState("idle");
+  const [licenseCompanyName, setLicenseCompanyName] = useState(null);
+  const licensePrefillDone = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -41,10 +44,45 @@ export const useCompanySettings = (showMessage) => {
 
     loadCompanyDetails();
 
+    // License company binding: read-only status from the main process.
+    // Used only to prefill an empty company name and to warn on mismatch.
+    (async () => {
+      try {
+        if (window.electron && typeof window.electron.getLicenseStatus === "function") {
+          const status = await window.electron.getLicenseStatus();
+          if (!cancelled && status && status.licensed && status.license && status.license.companyName) {
+            setLicenseCompanyName(status.license.companyName);
+          }
+        }
+      } catch (error) {
+        console.warn("Failed to load license status for company binding:", error);
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
   }, [updateCompanyDetails]);
+
+  // Soft company binding against the SAVED company name:
+  // - empty saved name -> prefill the form field from the license (unsaved;
+  //   the user still presses Save, so nothing is silently persisted)
+  // - material mismatch -> non-blocking warning shown in the settings panel
+  // - match -> silent
+  // Existing saved details are never overwritten by this code path.
+  const companyBinding = evaluateCompanyBinding({
+    licenseCompanyName,
+    existingName: savedCompanyDetails.name,
+  });
+
+  useEffect(() => {
+    if (licensePrefillDone.current) return;
+    if (companyBinding.state !== "empty" || !companyBinding.prefillName) return;
+    licensePrefillDone.current = true;
+    setCompanyDetails((prev) =>
+      prev.name && prev.name.trim() ? prev : { ...prev, name: companyBinding.prefillName }
+    );
+  }, [companyBinding]);
 
   const saveCompanyDetails = useCallback(async () => {
     setCompanySaveStatus("saving");
@@ -119,6 +157,7 @@ export const useCompanySettings = (showMessage) => {
     companyDetails,
     companySaveStatus,
     companyDetailsDirty,
+    companyBinding,
     saveCompanyDetails,
     resetCompanyDetails,
     updateCompanyField,

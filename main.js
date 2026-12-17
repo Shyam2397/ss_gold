@@ -1,4 +1,15 @@
 const { app, BrowserWindow } = require('electron');
+const path = require('path');
+
+// UserData isolation: development runs must never open, initialize, or
+// modify the production customer profile (%APPDATA%\ss_gold). Packaged
+// builds keep the established production path unchanged; `yarn dev` gets a
+// separate %APPDATA%\ss_gold-dev profile (fresh bundled cluster on first
+// dev launch). Must run before app ready and before any module reads
+// app.getPath('userData').
+if (!app.isPackaged) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'ss_gold-dev'));
+}
 
 // Add logging utility
 const log = require('electron-log');
@@ -15,6 +26,7 @@ const { startServers } = require('./main/servers');
 const { createWindow, createSplashWindow } = require('./main/windows');
 const { registerIpcHandlers } = require('./main/ipc');
 const { registerLifecycle, stateManager } = require('./main/lifecycle');
+const licenseGate = require('./main/licenseGate');
 
 // Only one copy may run, otherwise two backends would share the same database
 // and fight over ports. A second launch focuses the existing window instead.
@@ -43,6 +55,18 @@ if (global.gc) {
 app.whenReady().then(async () => {
   metrics.startMeasure('app-startup');
   try {
+    // License gate: packaged builds must hold a valid license BEFORE any
+    // PostgreSQL, migration, or backend startup. Dev mode always proceeds.
+    const licenseGateResult = await licenseGate.ensureLicensedForStartup({
+      isPackaged: app.isPackaged,
+      userDataDir: app.getPath('userData')
+    });
+    if (!licenseGateResult.proceed) {
+      log.warn('License activation was not completed. Exiting.');
+      app.quit();
+      return;
+    }
+
     // Create splash window immediately for better perceived performance
     const reportProgress = ({ label }) => {
       log.info(`[Startup] ${label}`);
@@ -58,6 +82,9 @@ app.whenReady().then(async () => {
       throw error;
     });
     createSplashWindow();
+    // Splash now exists - safe to release the hidden activation window
+    // without triggering window-all-closed during startup.
+    licenseGate.dismissActivationWindow();
 
     // Start servers and window creation in parallel
     const serverPromise = backendReadyPromise;

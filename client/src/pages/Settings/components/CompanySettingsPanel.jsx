@@ -11,8 +11,15 @@ const CompanySettingsPanel = ({
   onSave,
   saveStatus,
   dirty,
+  licenseWarning,
 }) => (
   <div id="company-settings-panel" role="tabpanel" className="animate-slideIn">
+    {licenseWarning && (
+      <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+        <FiAlertCircle className="h-5 w-5 mt-0.5 flex-shrink-0 text-amber-600" />
+        <p className="text-sm text-amber-800">{licenseWarning}</p>
+      </div>
+    )}
     {dirty && (
       <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
         <FiAlertCircle className="h-5 w-5 mt-0.5 flex-shrink-0 text-amber-600" />

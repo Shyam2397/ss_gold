@@ -20,8 +20,11 @@ const {
 } = require('./infrastructure');
 const { revealApplication } = require('./windows');
 const printing = require('./printing');
+const licenseGate = require('./licenseGate');
 
 function registerIpcHandlers() {
+  licenseGate.registerLicenseIpcHandlers();
+
   ipcMain.on('toMain', (event, data) => {
     if (state.mainWindow && !state.mainWindow.isDestroyed()) {
       state.mainWindow.webContents.send('fromMain', data);

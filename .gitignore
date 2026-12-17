@@ -18,3 +18,6 @@ server/db-backups/
 
 # Generated PostgreSQL runtime staging (scripts/prepare-postgres-runtime.mjs)
 postgres-runtime/
+
+# Generated license public key (scripts/prepare-license-key.mjs) - regenerated per build
+main/license-key.generated.js

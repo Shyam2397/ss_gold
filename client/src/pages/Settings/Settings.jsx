@@ -78,6 +78,11 @@ const Settings = () => {
             onSave={company.saveCompanyDetails}
             saveStatus={company.companySaveStatus}
             dirty={company.companyDetailsDirty}
+            licenseWarning={
+              company.companyBinding && company.companyBinding.state === "warn"
+                ? company.companyBinding.message
+                : null
+            }
           />
         )}
 

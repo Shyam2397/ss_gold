@@ -1340,5 +1340,6 @@ module.exports = {
   recoverInterruptedRestoreSwitch,
   verifyRecoveredClusterUsable,
   acquireNamedLock,
+  applyWindowsAcl,
   ensureBundledPostgres,
 };
