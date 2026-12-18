@@ -3,7 +3,7 @@ import {
   formatCompanyAddress,
   resolvePrintCompany,
 } from '../../../../lib/companyBranding';
-import { PVC_W, PVC_H, PVC_HEADER, PVC_LEFT, PVC_PHOTO, pctToPx } from './pvcLayout';
+import { PVC_W, PVC_H, PVC_HEADER, PVC_HEADER_TEXT, PVC_LEFT, PVC_PHOTO, pctToPx } from './pvcLayout';
 import { formatDate, formatWeight, getXrfText } from './pvcFormat';
 import { fitCanvasText } from './pvcTextFit';
 
@@ -73,12 +73,12 @@ function renderHeader(ctx, logoImg, company) {
 
   // Company name uses the same horizontal gold gradient as the Photo Testing header.
   const companyPos = pctToPx(L.company.left, L.company.top);
-  const companyMaxW =
-    ((company.tagline ? L.subtitle.left - L.company.left - 1.5 : 100 - L.company.left - 2) / 100) *
-    PVC_W;
+  const T = PVC_HEADER_TEXT;
+  const companyMaxW = (T.companyMaxPct(Boolean(company.tagline)) / 100) * PVC_W;
   const fittedCompany = fitCanvasText(ctx, company.name, companyMaxW, {
     size: L.company.size,
     weight: 700,
+    minSize: T.companyMinSize,
   });
   const companyGradient = ctx.createLinearGradient(
     companyPos.x,
@@ -94,7 +94,7 @@ function renderHeader(ctx, logoImg, company) {
 
   if (company.tagline) {
     const subtitlePos = pctToPx(L.subtitle.left, L.subtitle.top);
-    const subtitleMaxW = ((100 - L.subtitle.left - 2) / 100) * PVC_W;
+    const subtitleMaxW = (T.subtitleMaxPct / 100) * PVC_W;
     const fittedSubtitle = fitCanvasText(ctx, company.tagline, subtitleMaxW, {
       size: L.subtitle.size,
       weight: 700,
@@ -105,7 +105,7 @@ function renderHeader(ctx, logoImg, company) {
 
   if (companyAddress) {
     const addressPos = pctToPx(L.address.left, L.address.top);
-    const addressMaxW = ((100 - L.address.left - 2) / 100) * PVC_W;
+    const addressMaxW = (T.addressMaxPct / 100) * PVC_W;
     const fittedAddress = fitCanvasText(ctx, companyAddress, addressMaxW, {
       size: L.address.size,
       weight: 700,

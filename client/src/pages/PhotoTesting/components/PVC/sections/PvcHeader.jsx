@@ -1,10 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { FALLBACK_COMPANY_LOGO, formatCompanyAddress } from '../../../../../lib/companyBranding';
-import { PVC_HEADER } from '../pvcLayout';
+import { PVC_HEADER, PVC_HEADER_TEXT, PVC_W } from '../pvcLayout';
+import { fitCanvasText } from '../pvcTextFit';
+
+// Offscreen canvas used only for text measurement, so the preview applies the
+// exact same shrink-then-ellipsis fitting as the JPEG export.
+let measureCtx = null;
+const getMeasureCtx = () => {
+  if (!measureCtx && typeof document !== 'undefined') {
+    measureCtx = document.createElement('canvas').getContext('2d');
+  }
+  return measureCtx;
+};
 
 // HEADER area: logo · company name · subtitle · address
 export default function PvcHeader({ scale, company }) {
   const L = PVC_HEADER;
+  const T = PVC_HEADER_TEXT;
   const fsz = (n) => `${Math.max(6, n * scale)}px`;
   const companyAddress = formatCompanyAddress(company);
 
@@ -20,11 +32,32 @@ export default function PvcHeader({ scale, company }) {
     if (logoSrc !== FALLBACK_COMPANY_LOGO) setLogoSrc(FALLBACK_COMPANY_LOGO);
     else setLogoFailed(true);
   };
-  const companyMaxPct = company.tagline
-    ? L.subtitle.left - L.company.left - 1.5
-    : 100 - L.company.left - 2;
-  const subtitleMaxPct = 100 - L.subtitle.left - 2;
-  const addressMaxPct = 100 - L.address.left - 2;
+
+  const fits = useMemo(() => {
+    const ctx = getMeasureCtx();
+    if (!ctx) return null;
+    return {
+      company: fitCanvasText(ctx, company.name, (T.companyMaxPct(Boolean(company.tagline)) / 100) * PVC_W, {
+        size: L.company.size,
+        weight: 700,
+        minSize: T.companyMinSize,
+      }),
+      subtitle: company.tagline
+        ? fitCanvasText(ctx, company.tagline, (T.subtitleMaxPct / 100) * PVC_W, {
+            size: L.subtitle.size,
+            weight: 700,
+          })
+        : null,
+      address: companyAddress
+        ? fitCanvasText(ctx, companyAddress, (T.addressMaxPct / 100) * PVC_W, {
+            size: L.address.size,
+            weight: 700,
+          })
+        : null,
+    };
+  }, [company.name, company.tagline, companyAddress]);
+
+  const companyMaxPct = T.companyMaxPct(Boolean(company.tagline));
 
   return (
     <>
@@ -48,7 +81,7 @@ export default function PvcHeader({ scale, company }) {
           left: `${L.company.left}%`,
           top: `${L.company.top}%`,
           width: `${companyMaxPct}%`,
-          fontSize: fsz(L.company.size),
+          fontSize: fsz(fits?.company.fontSize ?? L.company.size),
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
@@ -59,7 +92,7 @@ export default function PvcHeader({ scale, company }) {
           color: 'transparent',
         }}
       >
-        {company.name}
+        {fits?.company.text ?? company.name}
       </div>
       {company.tagline ? (
         <div
@@ -68,15 +101,15 @@ export default function PvcHeader({ scale, company }) {
           style={{
             left: `${L.subtitle.left}%`,
             top: `${L.subtitle.top}%`,
-            width: `${subtitleMaxPct}%`,
+            width: `${T.subtitleMaxPct}%`,
             color: L.subtitle.color,
-            fontSize: fsz(L.subtitle.size),
+            fontSize: fsz(fits?.subtitle?.fontSize ?? L.subtitle.size),
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
           }}
         >
-          {company.tagline}
+          {fits?.subtitle?.text ?? company.tagline}
         </div>
       ) : null}
       {companyAddress ? (
@@ -86,15 +119,15 @@ export default function PvcHeader({ scale, company }) {
           style={{
             left: `${L.address.left}%`,
             top: `${L.address.top}%`,
-            width: `${addressMaxPct}%`,
+            width: `${T.addressMaxPct}%`,
             color: L.address.color,
-            fontSize: fsz(L.address.size),
+            fontSize: fsz(fits?.address?.fontSize ?? L.address.size),
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
           }}
         >
-          {companyAddress}
+          {fits?.address?.text ?? companyAddress}
         </div>
       ) : null}
     </>

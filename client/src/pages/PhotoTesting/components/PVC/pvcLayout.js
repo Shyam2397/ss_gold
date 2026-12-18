@@ -38,7 +38,20 @@ export const PVC_HEADER = {
   },
   subtitle: { left: 51, top: 8, size: 38, color: PVC_COLORS.subtitle },
   address: { left: 17, top: 15, size: 29, color: PVC_COLORS.address },
-};  
+};
+
+// Header text width limits (% of card width) shared by the preview and the
+// JPEG export so both fit text identically. The company name stops 0.5% before
+// the subtitle column; tagline/address keep a 2% right-edge margin.
+export const PVC_HEADER_TEXT = {
+  companyMaxPct: (hasTagline) =>
+    hasTagline
+      ? PVC_HEADER.subtitle.left - PVC_HEADER.company.left - 0.5
+      : 100 - PVC_HEADER.company.left - 2,
+  subtitleMaxPct: 100 - PVC_HEADER.subtitle.left - 2,
+  addressMaxPct: 100 - PVC_HEADER.address.left - 2,
+  companyMinSize: 40,
+};
 
 // ── LEFT (data rows) ──────────────────────────────────────────────────────
 // labelX / colonX / valueX are absolute card percentages, so columns line up

@@ -170,7 +170,7 @@ export const printPhotoData = (formData, company = null) => {
             height: 80px;
             object-fit: contain;
             margin-top: -10px;
-            margin-left: -10px;
+            margin-left: -7px;
           }
           .header-copy {
             flex: 1 1 auto;
@@ -202,7 +202,7 @@ export const printPhotoData = (formData, company = null) => {
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
-            text-align: right;
+            text-align: left;
           }
           .address {
             max-height: 27px;

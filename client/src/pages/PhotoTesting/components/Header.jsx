@@ -28,9 +28,9 @@ const Header = () => {
         style={logoFailed ? { display: 'none' } : undefined}
         className="w-[80px] h-[80px] object-contain -mt-[10px] -ml-[10px]"
       />
-      <div className="ml-2">
+      <div className="ml-2 min-w-0 overflow-hidden">
         <h1
-          className="text-[42px] font-bold leading-none"
+          className="text-[42px] font-bold leading-none truncate"
           style={{
             background: 'linear-gradient(90deg, rgba(214,164,6,1) 0%, rgba(255,215,0,1) 50%, rgba(214,164,6,1) 100%)',
             WebkitBackgroundClip: 'text',
@@ -41,7 +41,7 @@ const Header = () => {
           {company.name}
         </h1>
         {company.tagline ? (
-          <h2 className="text-[15px] font-bold text-red-600 -mt-[5px] text-left">{company.tagline}</h2>
+          <h2 className="text-[15px] font-bold text-red-600 -mt-[5px] text-left truncate">{company.tagline}</h2>
         ) : null}
       </div>
     </div>
