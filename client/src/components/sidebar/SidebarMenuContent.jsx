@@ -60,8 +60,8 @@ export const SidebarMenuContent = memo(({
         className={cn(
           "w-full flex items-center h-9 px-2",
           itemActive
-            ? "bg-gold-bright/15 text-gold-bright font-semibold"
-            : "text-white/60 hover:bg-white/5 hover:text-gold-bright",
+            ? "bg-gold-bright/20 text-[#FFD700] font-semibold"
+            : "text-white/80 hover:bg-white/10 hover:text-[#FFD700]",
           "rounded-xl transition-all duration-200 motion-reduce:transition-none text-left"
         )}
         onClick={() => {
@@ -72,8 +72,8 @@ export const SidebarMenuContent = memo(({
           if (isMobile) setMobileOpen(false);
         }}
       >
-        <div className="flex items-center justify-center w-5"><item.icon className={cn("h-5 w-5 flex-shrink-0", itemActive && "text-gold-bright")} /></div>
-        <span className={cn("font-medium text-base ml-3", itemActive && "text-gold-bright")}>{item.label}</span>
+        <div className="flex items-center justify-center w-5"><item.icon className={cn("h-5 w-5 flex-shrink-0", itemActive && "text-[#FFD700]")} /></div>
+        <span className="font-medium text-base ml-3">{item.label}</span>
       </button>
     );
   }, [onExpenseItemClick, isMobile, setMobileOpen, isActive]);
@@ -110,8 +110,9 @@ export const SidebarMenuContent = memo(({
             title={open || isMobile ? undefined : "Data"}
             className={cn(
               "w-full flex items-center justify-between h-9 px-2",
-              isDataSectionActive ? "text-gold-bright" : "text-white/60",
-              "hover:bg-white/5 hover:text-gold-bright",
+              isDataSectionActive
+                ? "bg-gold-bright/20 text-[#FFD700] font-semibold"
+                : "text-white/80 hover:bg-white/10 hover:text-[#FFD700]",
               "rounded-xl transition-all duration-200 motion-reduce:transition-none"
             )}
           >
@@ -152,8 +153,9 @@ export const SidebarMenuContent = memo(({
             title={open || isMobile ? undefined : "Expenses"}
             className={cn(
               "w-full flex items-center justify-between h-9 px-2",
-              isExpensesSectionActive ? "text-gold-bright" : "text-white/60",
-              "hover:bg-white/5 hover:text-gold-bright",
+              isExpensesSectionActive
+                ? "bg-gold-bright/20 text-[#FFD700] font-semibold"
+                : "text-white/80 hover:bg-white/10 hover:text-[#FFD700]",
               "rounded-xl transition-all duration-200 motion-reduce:transition-none"
             )}
           >

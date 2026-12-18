@@ -14,6 +14,7 @@ import DatabaseBackupPanel from "./components/DatabaseBackupPanel";
 import AppearancePanel from "./components/AppearancePanel";
 import CompanySettingsPanel from "./components/CompanySettingsPanel";
 import GlobalMessage from "./components/GlobalMessage";
+import LicensePanel from "./components/LicensePanel";
 import PreferencesPanel from "./components/PreferencesPanel";
 import PrinterSettingsPanel from "./components/PrinterSettingsPanel";
 import SettingsTabs from "./components/SettingsTabs";
@@ -65,9 +66,10 @@ const Settings = () => {
     <div className="container mx-auto flex min-h-[calc(100dvh_-_var(--app-header-h)_-_3rem)] flex-col px-4 py-6">
       <GlobalMessage message={globalMessage} onClose={clearMessage} />
 
-      <SettingsTabs tabs={visibleTabs} activeTab={activeTab} onSelect={setActiveTab} />
+      <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-8 py-6 lg:flex-row">
+        <SettingsTabs tabs={visibleTabs} activeTab={activeTab} onSelect={setActiveTab} />
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col">
+        <main className="min-w-0 flex-1">
         {activeTab === "company" && (
           <CompanySettingsPanel
             companyDetails={company.companyDetails}
@@ -138,8 +140,11 @@ const Settings = () => {
           </div>
         )}
 
+        {activeTab === "license" && <LicensePanel />}
+
         {activeTab === "about" && <AboutPanel />}
-      </main>
+        </main>
+      </div>
 
       <PreviewModal
         isOpen={previewModal.isOpen}

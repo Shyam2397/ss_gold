@@ -1,5 +1,7 @@
 import { useRef } from "react";
 
+// Settings navigation: a vertical side rail on desktop, a horizontally
+// scrollable strip on small screens so labels never wrap or clip.
 const SettingsTabs = ({ tabs, activeTab, onSelect }) => {
   const listRef = useRef(null);
 
@@ -32,18 +34,18 @@ const SettingsTabs = ({ tabs, activeTab, onSelect }) => {
   };
 
   return (
-    <div className="mb-6">
+    <aside className="w-full flex-shrink-0 lg:w-56 xl:w-60">
       <div
         ref={listRef}
         role="tablist"
         aria-label="Settings sections"
+        aria-orientation="vertical"
         onKeyDown={handleKeyDown}
-        className="grid grid-cols-2 gap-1.5 rounded-2xl border border-amber-100 bg-amber-50/60 p-1.5 shadow-sm sm:grid-cols-3 lg:grid-cols-6"
+        className="flex gap-2 overflow-x-auto rounded-2xl border border-amber-100 bg-amber-50/60 p-2 shadow-sm lg:flex-col lg:overflow-visible"
       >
-        {tabs.map((tab, index) => {
+        {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
-          const spansLastOnMobile = index === tabs.length - 1 && tabs.length % 2 === 1;
           return (
             <button
               key={tab.id}
@@ -53,12 +55,10 @@ const SettingsTabs = ({ tabs, activeTab, onSelect }) => {
               aria-controls={`${tab.id}-settings-panel`}
               tabIndex={isActive ? 0 : -1}
               onClick={() => onSelect(tab.id)}
-              className={`group flex min-w-0 items-center justify-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-all duration-200 sm:px-4 sm:py-3 ${
-                spansLastOnMobile ? "col-span-2 sm:col-span-1" : ""
-              } ${
+              className={`group flex min-w-0 flex-1 items-center gap-3.5 whitespace-nowrap rounded-xl px-4 py-2.5 text-left transition-all duration-200 lg:flex-none lg:py-3.5 ${
                 isActive
                   ? "bg-gradient-to-r from-amber-600 to-yellow-500 text-white shadow-md shadow-amber-200"
-                  : "text-amber-600 hover:bg-amber-100 hover:text-amber-800"
+                  : "text-amber-700 hover:bg-amber-100 hover:text-amber-900"
               }`}
             >
               <Icon
@@ -68,7 +68,11 @@ const SettingsTabs = ({ tabs, activeTab, onSelect }) => {
               />
               <span className="min-w-0">
                 <span className="block truncate text-sm font-semibold">{tab.label}</span>
-                <span className={`block truncate text-xs ${isActive ? "text-amber-100" : "text-amber-500"}`}>
+                <span
+                  className={`hidden truncate text-xs lg:block ${
+                    isActive ? "text-amber-100" : "text-amber-500"
+                  }`}
+                >
                   {tab.description}
                 </span>
               </span>
@@ -76,7 +80,7 @@ const SettingsTabs = ({ tabs, activeTab, onSelect }) => {
           );
         })}
       </div>
-    </div>
+    </aside>
   );
 };
 
