@@ -9,6 +9,7 @@ import { usePreferences } from "./hooks/usePreferences";
 import { MENU_DEFINITIONS, filterByPermission } from "../../utils/permissions";
 import { usePrinterSettings } from "./hooks/usePrinterSettings";
 import { useDatabaseBackup } from "./hooks/useDatabaseBackup";
+import { useAutoBackup } from "./hooks/useAutoBackup";
 import AboutPanel from "./components/AboutPanel";
 import DatabaseBackupPanel from "./components/DatabaseBackupPanel";
 import AppearancePanel from "./components/AppearancePanel";
@@ -17,6 +18,7 @@ import GlobalMessage from "./components/GlobalMessage";
 import LicensePanel from "./components/LicensePanel";
 import PreferencesPanel from "./components/PreferencesPanel";
 import PrinterSettingsPanel from "./components/PrinterSettingsPanel";
+import SessionSecurityPanel from "./components/SessionSecurityPanel";
 import SettingsTabs from "./components/SettingsTabs";
 
 const Settings = () => {
@@ -47,6 +49,7 @@ const Settings = () => {
 
   const printer = usePrinterSettings({ showMessage, openPreview });
   const databaseBackup = useDatabaseBackup({ showMessage });
+  const autoBackup = useAutoBackup({ showMessage, active: isAdmin });
 
   // The server rejects user management for non-admins, so hide the tab rather
   // than showing an empty panel with an error
@@ -120,6 +123,7 @@ const Settings = () => {
             onReload={databaseBackup.load}
             onImport={databaseBackup.importBackup}
             onPreviewImport={databaseBackup.previewImport}
+            autoBackup={autoBackup}
           />
         )}
 
@@ -135,7 +139,8 @@ const Settings = () => {
         {activeTab === "appearance" && <AppearancePanel />}
 
         {activeTab === "users" && isAdmin && (
-          <div id="users-settings-panel" role="tabpanel">
+          <div id="users-settings-panel" role="tabpanel" className="space-y-4">
+            <SessionSecurityPanel />
             <UserManagement />
           </div>
         )}

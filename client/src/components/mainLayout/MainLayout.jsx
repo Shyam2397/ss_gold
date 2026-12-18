@@ -5,6 +5,7 @@ import Sidebar from '../sidebar/Sidebar';
 import MainContent from './MainContent';
 import TopHeader from './TopHeader';
 import { useUser } from '../UserInterface/UserContext';
+import { useSessionIdleTimeout } from './useSessionIdleTimeout';
 
 // App.jsx remounts the whole route tree on every navigation
 // (<Routes key={location.pathname}>), which resets the sidebar to its default
@@ -17,6 +18,7 @@ const MainLayout = ({ setLoggedIn }) => {
   const location = useLocation();
   const [isSidebarOpen, setSidebarOpenState] = useState(persistedSidebarOpen);
   const { user } = useUser();
+  useSessionIdleTimeout({ setLoggedIn });
 
   const setIsSidebarOpen = useCallback((next) => {
     persistedSidebarOpen = typeof next === 'function' ? next(persistedSidebarOpen) : next;

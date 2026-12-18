@@ -168,6 +168,12 @@ contextBridge.exposeInMainWorld(
     restoreBackup: (name, confirm) => restoreBackup(name, confirm),
     importBackup: () => importBackup(),
     previewImport: (name) => previewImport(name),
+    // Automatic backup schedule (verified pipeline, main-process scheduler)
+    getAutoBackupStatus: () => ipcRenderer.invoke('auto-backup-get'),
+    setAutoBackupConfig: (settings) => ipcRenderer.invoke('auto-backup-set', { settings }),
+    runAutoBackupNow: () => ipcRenderer.invoke('auto-backup-run'),
+    // Session idle-timeout support: read-only busy probe (db ops + printing)
+    checkSessionBusy: () => ipcRenderer.invoke('session-busy-check'),
     // License status (read-only; verification happens in the main process)
     getLicenseStatus: () => ipcRenderer.invoke('license-status'),
     // Check if we're running in Electron

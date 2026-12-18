@@ -1,4 +1,5 @@
 import { useState } from "react";
+import AutoBackupSection from "./AutoBackupSection";
 import {
   FiDatabase,
   FiSave,
@@ -24,6 +25,7 @@ const formatDate = (iso) => {
 
 const KIND_LABELS = {
   manual: "Manual",
+  auto: "Automatic",
   imported: "Imported (pgAdmin)",
   "pre-migration": "Pre-migration",
   "pre-bundled-migration": "Pre-upgrade",
@@ -53,6 +55,7 @@ const DatabaseBackupPanel = ({
   onReload,
   onImport,
   onPreviewImport,
+  autoBackup,
 }) => {
   const [confirmingName, setConfirmingName] = useState(null);
   const [importPreview, setImportPreview] = useState(null);
@@ -78,6 +81,7 @@ const DatabaseBackupPanel = ({
 
   return (
     <div id="database-settings-panel" role="tabpanel" className="animate-slideIn space-y-4">
+      {autoBackup && <AutoBackupSection autoBackup={autoBackup} />}
       <div className="bg-white rounded-xl shadow-sm border border-amber-100 overflow-hidden">
         <div className="p-3 bg-gradient-to-r from-amber-600 to-yellow-500">
           <div className="flex items-center justify-between">

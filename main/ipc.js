@@ -21,6 +21,7 @@ const {
 const { revealApplication } = require('./windows');
 const printing = require('./printing');
 const licenseGate = require('./licenseGate');
+const autoBackup = require('./autoBackup');
 
 function registerIpcHandlers() {
   licenseGate.registerLicenseIpcHandlers();
@@ -153,11 +154,33 @@ function registerIpcHandlers() {
   ipcMain.handle('get-printer-settings', () => printing.getPrinterSettings());
   ipcMain.handle('save-printer-settings', printing.updatePrinterSettings);
 
-  ipcMain.handle('silent-print-token', printing.silentPrintToken);
-  ipcMain.handle('silent-print-pure-exchange', printing.silentPrintPureExchange);
-  ipcMain.handle('silent-print-customer-statement', printing.silentPrintCustomerStatement);
-  ipcMain.handle('silent-print-skin-test', printing.silentPrintSkinTest);
-  ipcMain.handle('test-print', printing.testPrint);
+  // Wrap print entry points so the session idle-timeout guard can tell when
+  // a print job (including an open print dialog) is still in flight.
+  let activePrintJobs = 0;
+  const trackPrintJob = (fn) => async (...args) => {
+    activePrintJobs += 1;
+    try {
+      return await fn(...args);
+    } finally {
+      activePrintJobs -= 1;
+    }
+  };
+
+  ipcMain.handle('silent-print-token', trackPrintJob(printing.silentPrintToken));
+  ipcMain.handle('silent-print-pure-exchange', trackPrintJob(printing.silentPrintPureExchange));
+  ipcMain.handle('silent-print-customer-statement', trackPrintJob(printing.silentPrintCustomerStatement));
+  ipcMain.handle('silent-print-skin-test', trackPrintJob(printing.silentPrintSkinTest));
+  ipcMain.handle('test-print', trackPrintJob(printing.testPrint));
+
+  // Read-only busy probe for the renderer's session idle-timeout: true while
+  // a guarded database operation (manual/auto backup, restore, import) or a
+  // print job is in flight, so the session is never ended mid-operation.
+  ipcMain.handle('session-busy-check', () => {
+    const dbOp = backupRestore.getActiveOperation();
+    if (dbOp) return { busy: true, reason: `database-${dbOp}` };
+    if (activePrintJobs > 0) return { busy: true, reason: 'printing' };
+    return { busy: false, reason: null };
+  });
 
   // ============================================================
   // END PRINTER MANAGEMENT IPC HANDLERS
@@ -329,6 +352,55 @@ function registerIpcHandlers() {
   });
   // ============================================================
   // END DATABASE BACKUP & RESTORE
+  // ============================================================
+
+  // ============================================================
+  // AUTOMATIC BACKUP SCHEDULE (same verified pipeline as manual backups)
+  // ============================================================
+  const autoBackupDeps = () => ({
+    userDataDir: app.getPath('userData'),
+    getConnection: activeConnection,
+    getBinDir: () => (state.bundledDb && state.bundledDb.binDir) || resolvePostgresBinDir(),
+    backupDir: backupDirPath,
+    appVersion: APP_VERSION_FOR_BACKUP,
+  });
+
+  ipcMain.handle('auto-backup-get', () => {
+    try {
+      autoBackup.init(autoBackupDeps());
+      return { success: true, ...autoBackup.getStatus() };
+    } catch (error) {
+      log.error('auto-backup-get failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('auto-backup-set', (_event, payload) => {
+    try {
+      autoBackup.init(autoBackupDeps());
+      const result = autoBackup.setSettings(payload && payload.settings ? payload.settings : payload);
+      if (!result.ok) {
+        return { success: false, error: result.error };
+      }
+      return { success: true, ...result };
+    } catch (error) {
+      log.error('auto-backup-set failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('auto-backup-run', async () => {
+    try {
+      autoBackup.init(autoBackupDeps());
+      const result = await autoBackup.runNow();
+      return { success: true, ...result };
+    } catch (error) {
+      log.error('auto-backup-run failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+  // ============================================================
+  // END AUTOMATIC BACKUP SCHEDULE
   // ============================================================
 }
 

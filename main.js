@@ -63,6 +63,7 @@ const { createWindow, createSplashWindow } = require('./main/windows');
 const { registerIpcHandlers } = require('./main/ipc');
 const { registerLifecycle, stateManager } = require('./main/lifecycle');
 const licenseGate = require('./main/licenseGate');
+const autoBackup = require('./main/autoBackup');
 
 // Only one copy may run, otherwise two backends would share the same database
 // and fight over ports. A second launch focuses the existing window instead.
@@ -144,6 +145,22 @@ app.whenReady().then(async () => {
 
     // Ensure server readiness is marked before creating window
     state.serverReady = true;
+
+    // Automatic backup scheduler: starts its timer chain now that the
+    // bundled database connection object exists. Disabled by default; only
+    // runs the verified backup pipeline through the shared operation guard.
+    try {
+      autoBackup.init({
+        userDataDir: app.getPath('userData'),
+        getConnection: () => (state.bundledDb ? state.bundledDb.connection : null),
+        getBinDir: () => (state.bundledDb && state.bundledDb.binDir) || require('./main/database').resolvePostgresBinDir(),
+        backupDir: () => path.join(app.getPath('userData'), 'db-backups'),
+        appVersion: require('./package.json').version,
+      });
+      autoBackup.start();
+    } catch (error) {
+      log.warn('Auto backup scheduler failed to start:', error.message);
+    }
 
     // Create main window with recovered state
     try {

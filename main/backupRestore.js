@@ -39,6 +39,7 @@ const {
 //    tools; nothing credential-bearing is returned to IPC callers
 
 const MANUAL_PREFIX = 'manual-backup-';
+const AUTO_PREFIX = 'auto-backup-';
 const IMPORTED_PREFIX = 'imported-';
 const KEEP_MANUAL_BACKUPS = 10;
 const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024; // 4 GB sanity cap for pen-drive imports
@@ -98,6 +99,12 @@ async function withOperation(kind, fn) {
   }
 }
 
+// Read-only peek for the session idle-timeout guard: reports which guarded
+// database operation (backup/restore) is in flight, or null when idle.
+function getActiveOperation() {
+  return activeOperation;
+}
+
 // ---- Filename / path safety (IPC boundary) ----
 function validateBackupFileName(name) {
   if (
@@ -123,6 +130,7 @@ function resolveBackupPath(backupDir, name) {
 
 function classifyBackup(name) {
   if (name.startsWith(MANUAL_PREFIX)) return 'manual';
+  if (name.startsWith(AUTO_PREFIX)) return 'auto';
   if (name.startsWith(IMPORTED_PREFIX)) return 'imported';
   if (name.startsWith('pre-bundled-migration-')) return 'pre-bundled-migration';
   if (name.startsWith('pre-migration-')) return 'pre-migration';
@@ -468,9 +476,13 @@ async function listBackups({ binDir, backupDir }) {
   return entries;
 }
 
-async function pruneVerifiedManualBackups({ binDir, backupDir, keep = KEEP_MANUAL_BACKUPS }) {
+// Retention is per backup class: manual backups keep the historical rule of
+// 10 verified files, automatic backups keep whatever the user configured.
+// Only VERIFIED files of the requested class are ever deleted - unverified,
+// incomplete, imported, and safety/migration dumps are never touched.
+async function pruneVerifiedBackups({ binDir, backupDir, kind, keep }) {
   if (!fs.existsSync(backupDir)) return { deleted: [], keptVerified: 0 };
-  const names = fs.readdirSync(backupDir).filter((f) => f.endsWith('.dump') && classifyBackup(f) === 'manual');
+  const names = fs.readdirSync(backupDir).filter((f) => f.endsWith('.dump') && classifyBackup(f) === kind);
   const verified = [];
   for (const name of names) {
     const v = await verifyBackupFile({ binDir, backupDir, name });
@@ -483,10 +495,13 @@ async function pruneVerifiedManualBackups({ binDir, backupDir, keep = KEEP_MANUA
     fs.unlinkSync(dumpPath);
     try { fs.unlinkSync(`${dumpPath}.json`); } catch (_) {}
     deleted.push(entry.name);
-    log(`Pruned old verified manual backup: ${entry.name}`);
+    log(`Pruned old verified ${kind} backup: ${entry.name}`);
   }
   return { deleted, keptVerified: Math.min(verified.length, keep) };
 }
+
+const pruneVerifiedManualBackups = ({ binDir, backupDir, keep = KEEP_MANUAL_BACKUPS }) =>
+  pruneVerifiedBackups({ binDir, backupDir, kind: 'manual', keep });
 
 async function createManualBackup({ binDir, connection, backupDir, appVersion, keepManual = KEEP_MANUAL_BACKUPS }) {
   return withOperation('backup', async () => {
@@ -505,6 +520,38 @@ async function createManualBackup({ binDir, connection, backupDir, appVersion, k
     });
     const prune = await pruneVerifiedManualBackups({ binDir, backupDir, keep: keepManual });
     log(`Manual backup created: ${path.basename(result.dumpFile)} (pruned ${prune.deleted.length} old verified)`);
+    return {
+      status: 'created',
+      file: path.basename(result.dumpFile),
+      sha256: result.sha256,
+      bytes: result.bytes,
+      pruned: prune.deleted,
+    };
+  });
+}
+
+// Scheduled automatic backup: identical verified pipeline as the manual
+// path, but files are classed 'auto' (auto-backup-*.dump) and pruned against
+// the user-configured retention instead of the fixed manual keep-count.
+// The shared withOperation('backup') guard means an automatic run can never
+// overlap a manual backup or a restore.
+async function createAutoBackup({ binDir, connection, backupDir, appVersion, keepAuto }) {
+  return withOperation('backup', async () => {
+    const presentTables = await listPresentTables(binDir, connection);
+    const snapshot = await captureLegacySnapshot(binDir, { ...connection, __presentTables: presentTables });
+    let serverVersion = null;
+    try { serverVersion = await psqlQuery(binDir, connection, connection.database, 'SHOW server_version'); } catch (_) {}
+    const result = await backupLegacyDatabase({
+      binDir,
+      source: { ...connection, serverVersion },
+      backupDir,
+      appVersion,
+      snapshot,
+      filePrefix: AUTO_PREFIX.replace(/-$/, ''),
+      kind: 'auto',
+    });
+    const prune = await pruneVerifiedBackups({ binDir, backupDir, kind: 'auto', keep: keepAuto });
+    log(`Automatic backup created: ${path.basename(result.dumpFile)} (pruned ${prune.deleted.length} old verified)`);
     return {
       status: 'created',
       file: path.basename(result.dumpFile),
@@ -719,6 +766,7 @@ async function restoreBackup({
 
 module.exports = {
   MANUAL_PREFIX,
+  AUTO_PREFIX,
   IMPORTED_PREFIX,
   KEEP_MANUAL_BACKUPS,
   MAX_IMPORT_BYTES,
@@ -731,5 +779,8 @@ module.exports = {
   listBackups,
   createManualBackup,
   pruneVerifiedManualBackups,
+  pruneVerifiedBackups,
+  createAutoBackup,
+  getActiveOperation,
   restoreBackup,
 };
