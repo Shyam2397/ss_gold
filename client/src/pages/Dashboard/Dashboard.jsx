@@ -141,6 +141,9 @@ const Dashboard = () => {
                 updatedAt={goldRate.updatedAt}
                 hasRate={goldRate.hasRate}
                 onSave={goldRate.save}
+                live={goldRate.live}
+                refreshing={goldRate.refreshing}
+                onRefresh={goldRate.refresh}
               />
             }
           />

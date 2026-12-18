@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FiCheck, FiEdit2, FiTrendingUp, FiX } from 'react-icons/fi';
+import { FiCheck, FiEdit2, FiRefreshCw, FiTrendingUp, FiX } from 'react-icons/fi';
 import { cn } from '../../../lib/utils';
 import rateBG from '../../../asset/rateBG.png';
 
@@ -20,7 +20,34 @@ const formatWhen = (iso) => {
   });
 };
 
-const GoldRateCard = ({ rate24k, rate22k, rate18k, updatedAt, hasRate, onSave }) => {
+const formatDateOnly = (isoDate) => {
+  if (!isoDate) return '';
+  const [y, m, d] = String(isoDate).split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  return new Date(y, m - 1, d).toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+};
+
+const todayLocalISO = () => {
+  const t = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`;
+};
+
+const GoldRateCard = ({
+  rate24k,
+  rate22k,
+  rate18k,
+  updatedAt,
+  hasRate,
+  onSave,
+  live = null,
+  refreshing = false,
+  onRefresh,
+}) => {
   const [editing, setEditing] = useState(!hasRate);
   const [draft, setDraft] = useState(hasRate ? String(rate24k) : '');
 
@@ -36,6 +63,17 @@ const GoldRateCard = ({ rate24k, rate22k, rate18k, updatedAt, hasRate, onSave })
     setEditing(false);
   };
 
+  const isLive = Boolean(live);
+  const isStale = isLive && live.rateDate && live.rateDate !== todayLocalISO();
+  const lastFailed = isLive && live.lastResult === 'error';
+
+  // Live rates arrive asynchronously after mount. On a fresh profile the card
+  // starts in manual-entry mode (editing=true); once validated live data
+  // arrives it must take over the display instead of staying on the input form.
+  useEffect(() => {
+    if (isLive) setEditing(false);
+  }, [isLive]);
+
   return (
     <div className="relative flex h-full flex-col overflow-hidden rounded-2xl border border-gold/30">
       <div
@@ -49,21 +87,40 @@ const GoldRateCard = ({ rate24k, rate22k, rate18k, updatedAt, hasRate, onSave })
       />
 
       <div className="relative flex h-full min-h-[168px] flex-col gap-4 p-5 text-white">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-white/80">
             <FiTrendingUp className="h-4 w-4" />
             Gold Rate
+            {isLive && (
+              <span className="ml-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold normal-case tracking-normal text-white">
+                LiveChennai
+              </span>
+            )}
           </span>
-          {hasRate && !editing && (
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              aria-label="Edit gold rate"
-              className="rounded-lg p-1.5 text-white/70 transition-colors hover:bg-white/15 hover:text-white"
-            >
-              <FiEdit2 className="h-4 w-4" />
-            </button>
-          )}
+          <div className="flex items-center gap-1">
+            {isLive && onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={refreshing}
+                aria-label="Refresh gold rate"
+                title="Refresh gold rate from LiveChennai"
+                className="rounded-lg p-1.5 text-white/70 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50"
+              >
+                <FiRefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
+              </button>
+            )}
+            {hasRate && !editing && !isLive && (
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                aria-label="Edit gold rate"
+                className="rounded-lg p-1.5 text-white/70 transition-colors hover:bg-white/15 hover:text-white"
+              >
+                <FiEdit2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         {hasRate && !editing && (
@@ -81,9 +138,43 @@ const GoldRateCard = ({ rate24k, rate22k, rate18k, updatedAt, hasRate, onSave })
                 18K <span className="ml-3 font-semibold tabular-nums text-white">{formatMoney(rate18k)}</span>
               </p>
             </div>
-            <p className="mt-auto text-[11px] text-white/60">
-              {updatedAt ? `Updated ${formatWhen(updatedAt)}` : 'Manually configured'}
-            </p>
+
+            {isLive ? (
+              <div className="mt-auto space-y-1 text-[11px] text-white/70">
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span
+                    className={cn(
+                      'inline-block h-1.5 w-1.5 rounded-full',
+                      isStale || lastFailed ? 'bg-amber-400' : 'bg-emerald-400'
+                    )}
+                  />
+                  <span className="font-medium">
+                    {isStale
+                      ? `Stale · ${formatDateOnly(live.rateDate)}`
+                      : lastFailed
+                      ? 'Update failed · cached rate'
+                      : 'Live'}
+                  </span>
+                  {live.session && (
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                      {live.session === 'morning' ? 'Morning' : 'Evening'}
+                    </span>
+                  )}
+                </p>
+                <p>
+                  {live.rateDate ? formatDateOnly(live.rateDate) : ''}
+                  {live.sourceUpdateAt ? ` · Source updated ${formatWhen(live.sourceUpdateAt)}` : ''}
+                </p>
+                <p>
+                  {live.fetchedAt ? `Refreshed ${formatWhen(live.fetchedAt)}` : ''}
+                  {lastFailed && live.lastError ? ` · ${live.lastError}` : ''}
+                </p>
+              </div>
+            ) : (
+              <p className="mt-auto text-[11px] text-white/60">
+                {updatedAt ? `Updated ${formatWhen(updatedAt)}` : 'Manually configured'}
+              </p>
+            )}
           </>
         )}
 

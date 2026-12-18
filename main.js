@@ -64,6 +64,7 @@ const { registerIpcHandlers } = require('./main/ipc');
 const { registerLifecycle, stateManager } = require('./main/lifecycle');
 const licenseGate = require('./main/licenseGate');
 const autoBackup = require('./main/autoBackup');
+const goldRate = require('./main/goldRate');
 
 // Only one copy may run, otherwise two backends would share the same database
 // and fight over ports. A second launch focuses the existing window instead.
@@ -160,6 +161,27 @@ app.whenReady().then(async () => {
       autoBackup.start();
     } catch (error) {
       log.warn('Auto backup scheduler failed to start:', error.message);
+    }
+
+    // Live gold-rate feed (LiveChennai): starts the 10:00/17:00 IST schedule
+    // and a one-time startup catch-up when today has no validated rate yet.
+    // Fetch failures never touch the last good cached snapshot.
+    try {
+      const { net } = require('electron');
+      goldRate.init({
+        userDataDir: app.getPath('userData'),
+        fetchImpl: (url, opts) => net.fetch(url, opts),
+        onUpdate: () => {
+          try {
+            if (state.mainWindow && !state.mainWindow.isDestroyed()) {
+              state.mainWindow.webContents.send('gold-rate-updated', goldRate.getStatus());
+            }
+          } catch (_) { /* window may be mid-teardown */ }
+        },
+      });
+      goldRate.start();
+    } catch (error) {
+      log.warn('Gold rate service failed to start:', error.message);
     }
 
     // Create main window with recovered state

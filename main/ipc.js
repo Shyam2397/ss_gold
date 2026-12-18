@@ -1,4 +1,4 @@
-const { app, ipcMain, shell, dialog } = require('electron');
+const { app, ipcMain, shell, dialog, net } = require('electron');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
@@ -22,6 +22,7 @@ const { revealApplication } = require('./windows');
 const printing = require('./printing');
 const licenseGate = require('./licenseGate');
 const autoBackup = require('./autoBackup');
+const goldRate = require('./goldRate');
 
 function registerIpcHandlers() {
   licenseGate.registerLicenseIpcHandlers();
@@ -401,6 +402,50 @@ function registerIpcHandlers() {
   });
   // ============================================================
   // END AUTOMATIC BACKUP SCHEDULE
+  // ============================================================
+
+  // ============================================================
+  // LIVE GOLD RATE (LiveChennai - main-process fetch/cache/scheduler)
+  // ============================================================
+  const goldRateDeps = () => ({
+    userDataDir: app.getPath('userData'),
+    // Electron net.fetch honours system proxy settings; falls back handled
+    // inside goldRate via the injected implementation only.
+    fetchImpl: (url, opts) => net.fetch(url, opts),
+    onUpdate: () => pushGoldRateStatus(),
+  });
+
+  const pushGoldRateStatus = () => {
+    try {
+      if (state.mainWindow && !state.mainWindow.isDestroyed()) {
+        state.mainWindow.webContents.send('gold-rate-updated', goldRate.getStatus());
+      }
+    } catch (_) { /* window may be mid-teardown */ }
+  };
+
+  ipcMain.handle('gold-rate-get', () => {
+    try {
+      goldRate.init(goldRateDeps());
+      return { success: true, ...goldRate.getStatus() };
+    } catch (error) {
+      log.error('gold-rate-get failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('gold-rate-refresh', async () => {
+    try {
+      goldRate.init(goldRateDeps());
+      const result = await goldRate.refresh('manual-ipc');
+      pushGoldRateStatus();
+      return { success: true, ...result };
+    } catch (error) {
+      log.error('gold-rate-refresh failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+  // ============================================================
+  // END LIVE GOLD RATE
   // ============================================================
 }
 

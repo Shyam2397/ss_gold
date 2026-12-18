@@ -174,6 +174,14 @@ contextBridge.exposeInMainWorld(
     runAutoBackupNow: () => ipcRenderer.invoke('auto-backup-run'),
     // Session idle-timeout support: read-only busy probe (db ops + printing)
     checkSessionBusy: () => ipcRenderer.invoke('session-busy-check'),
+    // Live gold rate (LiveChennai feed, cached in main process)
+    getGoldRate: () => ipcRenderer.invoke('gold-rate-get'),
+    refreshGoldRate: () => ipcRenderer.invoke('gold-rate-refresh'),
+    onGoldRateUpdate: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('gold-rate-updated', listener);
+      return () => ipcRenderer.removeListener('gold-rate-updated', listener);
+    },
     // License status (read-only; verification happens in the main process)
     getLicenseStatus: () => ipcRenderer.invoke('license-status'),
     // Check if we're running in Electron
