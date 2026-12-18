@@ -109,7 +109,7 @@ function getBackendReadyTimeoutMs() {
   const raw = process.env.BACKEND_READY_TIMEOUT_MS;
   const parsed = raw ? parseInt(raw, 10) : NaN;
   if (Number.isFinite(parsed) && parsed >= 5000) return parsed;
-  return app.isPackaged ? 60000 : 20000;
+  return 60000;
 }
 
 async function waitForHttpOk(url, { timeoutMs = 20000, intervalMs = 500, isCancelled } = {}) {
@@ -210,17 +210,74 @@ async function startServers(options = {}) {
       PORTS.SERVER = serverPort;
       state.backendPort = serverPort;
 
+      // --- Bundled PostgreSQL (development) ---
+      // Dev runs the same bundled-cluster architecture as packaged mode, but
+      // rooted at the disposable ss_gold-dev userData directory - never the
+      // production profile. Binaries come from the staged postgres-runtime
+      // (scripts/prepare-postgres-runtime.mjs) or SSG_POSTGRES_BIN_DIR.
+      const devUserDataDir = app.getPath('userData');
+      const devExe = process.platform === 'win32' ? 'postgres.exe' : 'postgres';
+      const devRuntimeBin = path.join(ROOT_DIR, 'postgres-runtime', 'postgres', 'bin');
+      const devBinDir = process.env.SSG_POSTGRES_BIN_DIR ||
+        (fs.existsSync(path.join(devRuntimeBin, devExe)) ? devRuntimeBin : undefined);
+      let devBundledDb = null;
+      try {
+        progress('starting-postgresql', 'Starting PostgreSQL…');
+        devBundledDb = await ensureBundledPostgres({
+          force: true,
+          userDataDir: devUserDataDir,
+          binDir: devBinDir,
+          portStart: (() => {
+            const envPortStart = Number(process.env.SSG_PG_PORT_START);
+            return Number.isInteger(envPortStart) && envPortStart > 0 ? envPortStart : undefined;
+          })(),
+          databaseName: process.env.SSG_DB_NAME || undefined,
+          skipRestoreRecovery: Boolean(options.skipRestoreRecovery),
+        });
+        state.bundledDb = {
+          connection: devBundledDb.connection,
+          binDir: devBundledDb.binDir,
+          dataDir: getPostgresDataDir(devUserDataDir, BUNDLED_PG_MAJOR),
+          userDataDir: devUserDataDir,
+          startedByUs: !devBundledDb.adopted,
+        };
+        state.shutdownToken = crypto.randomBytes(24).toString('hex');
+        log.info(`Dev bundled PostgreSQL ready on ${devBundledDb.connection.host}:${devBundledDb.connection.port} (adopted=${devBundledDb.adopted})`);
+      } catch (err) {
+        throw new Error(`Development database startup failed: ${err.message}`);
+      }
+      progress('starting-application', 'Starting application…');
+
+      const devServerDir = path.join(ROOT_DIR, 'server');
+      const devNodemonBin = path.join(devServerDir, 'node_modules', 'nodemon', 'bin', 'nodemon.js');
+      const devBackendArgs = fs.existsSync(devNodemonBin)
+        ? [devNodemonBin, '-r', 'dotenv/config', 'server.js']
+        : [path.join(devServerDir, 'server.js')];
+
       await Promise.all([
         new Promise((resolve, reject) => {
-          state.backendServer = spawn('node', [path.join(ROOT_DIR, 'server', 'server.js')], {
+          state.backendServer = spawn(process.execPath, devBackendArgs, {
             stdio: 'pipe',
-            cwd: path.join(ROOT_DIR, 'server'),
-            shell: true,
+            cwd: devServerDir,
             windowsHide: true,
             env: {
               ...process.env,
               PORT: state.backendPort,
-              SSG_BACKUP_DIR: path.join(app.getPath('userData'), 'db-backups'),
+              NODE_ENV: 'development',
+              // process.execPath is electron.exe in dev; run the backend as
+              // plain Node, identical to the packaged backend spawn.
+              ELECTRON_RUN_AS_NODE: '1',
+              SSG_BACKUP_DIR: path.join(devUserDataDir, 'db-backups'),
+              SSG_SHUTDOWN_TOKEN: state.shutdownToken,
+              // Let the server's migration/backup tooling find the same
+              // bundled pg_dump/pg_restore binaries this launch uses.
+              PG_DUMP_PATH: path.join(devBundledDb.binDir, process.platform === 'win32' ? 'pg_dump.exe' : 'pg_dump'),
+              PG_RESTORE_PATH: path.join(devBundledDb.binDir, process.platform === 'win32' ? 'pg_restore.exe' : 'pg_restore'),
+              DB_HOST: devBundledDb.connection.host,
+              DB_PORT: String(devBundledDb.connection.port),
+              DB_NAME: devBundledDb.connection.database,
+              DB_USER: devBundledDb.connection.user,
+              DB_PASSWORD: devBundledDb.connection.password,
               ...(jwtSecret ? { JWT_SECRET: jwtSecret } : {}),
             },
           });
@@ -232,6 +289,7 @@ async function startServers(options = {}) {
           });
           state.backendServer.on('spawn', () => {
             log.info('Backend server spawned (dev, pid=' + (state.backendServer.pid || 'unknown') + ')');
+            resolve();
           });
           state.backendServer.on('exit', (code, signal) => {
             log.error(`Backend server process exited (dev, exit event) code=${code}, signal=${signal}`);
@@ -242,7 +300,7 @@ async function startServers(options = {}) {
         }),
         new Promise((resolve, reject) => {
           const viteCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-          state.viteServer = spawn(viteCommand, ['run', 'dev', '--', '--port', vitePort], {
+          state.viteServer = spawn(viteCommand, ['run', 'dev', '--', '--port', vitePort, '--strictPort'], {
             stdio: 'pipe',
             cwd: path.join(ROOT_DIR, 'client'),
             shell: true,
@@ -423,6 +481,9 @@ async function startServers(options = {}) {
             DB_USER: state.bundledDb.connection.user,
             DB_PASSWORD: state.bundledDb.connection.password,
             SSG_SHUTDOWN_TOKEN: state.shutdownToken,
+            // Same bundled pg tools the migration runner must find (see dev spawn).
+            PG_DUMP_PATH: path.join(state.bundledDb.binDir, process.platform === 'win32' ? 'pg_dump.exe' : 'pg_dump'),
+            PG_RESTORE_PATH: path.join(state.bundledDb.binDir, process.platform === 'win32' ? 'pg_restore.exe' : 'pg_restore'),
           } : {}),
           NODE_ENV: 'production',
           ...(jwtSecret ? { JWT_SECRET: jwtSecret } : {}),

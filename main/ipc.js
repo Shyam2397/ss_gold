@@ -226,11 +226,12 @@ function registerIpcHandlers() {
   // ============================================================
   const backupDirPath = () => path.join(app.getPath('userData'), 'db-backups');
   const activeConnection = () => (state.bundledDb ? state.bundledDb.connection : null);
+  const activeBinDir = () => (state.bundledDb && state.bundledDb.binDir) || resolvePostgresBinDir();
 
   ipcMain.handle('backup-list', async () => {
     try {
       const backups = await backupRestore.listBackups({
-        binDir: resolvePostgresBinDir(),
+        binDir: activeBinDir(),
         backupDir: backupDirPath(),
       });
       return { success: true, backups, bundledActive: Boolean(activeConnection()) };
@@ -247,7 +248,7 @@ function registerIpcHandlers() {
         return { success: false, error: 'Bundled database is not active in this session (packaged mode required).' };
       }
       const result = await backupRestore.createManualBackup({
-        binDir: resolvePostgresBinDir(),
+        binDir: activeBinDir(),
         connection,
         backupDir: backupDirPath(),
         appVersion: APP_VERSION_FOR_BACKUP,
@@ -263,7 +264,7 @@ function registerIpcHandlers() {
     try {
       backupRestore.validateBackupFileName(name);
       const result = await backupRestore.verifyBackupFile({
-        binDir: resolvePostgresBinDir(),
+        binDir: activeBinDir(),
         backupDir: backupDirPath(),
         name,
       });
@@ -285,7 +286,7 @@ function registerIpcHandlers() {
         return { success: false, error: 'Bundled database is not active in this session (packaged mode required).' };
       }
       const result = await backupRestore.restoreBackup({
-        binDir: resolvePostgresBinDir(),
+        binDir: activeBinDir(),
         backupDir: backupDirPath(),
         userDataDir: app.getPath('userData'),
         name,
@@ -317,7 +318,7 @@ function registerIpcHandlers() {
         return { success: true, canceled: true };
       }
       const result = await backupRestore.importBackupFile({
-        binDir: resolvePostgresBinDir(),
+        binDir: activeBinDir(),
         backupDir: backupDirPath(),
         sourcePath: picked.filePaths[0],
       });
@@ -339,7 +340,7 @@ function registerIpcHandlers() {
         return { success: false, error: 'Bundled database is not active in this session (packaged mode required).' };
       }
       const result = await backupRestore.previewImportBackup({
-        binDir: resolvePostgresBinDir(),
+        binDir: activeBinDir(),
         backupDir: backupDirPath(),
         userDataDir: app.getPath('userData'),
         name,

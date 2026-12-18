@@ -1,6 +1,6 @@
 {
   "name": "ss_gold",
-  "version": "2.5.4",
+  "version": "2.5.5",
   "packageManager": "yarn@1.22.22",
   "main": "main.js",
   "author": "Shyam Sundar",
@@ -9,7 +9,7 @@
     "client": "cd client && yarn start",
     "server": "cd server && yarn dev",
     "electron": "wait-on http://localhost:3000 && electron .",
-    "dev": "cross-env ELECTRON_START_URL=http://localhost:3000 ELECTRON_BACKEND_URL=http://localhost:5009 concurrently --kill-others \"yarn client\" \"yarn server\" \"yarn electron\"",
+    "dev": "electron .",
     "prebuild": "if exist dist ( rmdir /s /q dist )",
     "build:server": "esbuild server/server.js --bundle --platform=node --target=node22 --format=cjs --outfile=server/dist/server.bundle.js --external:pg-native --external:pg-cloudflare --log-level=warning",
     "prepare:postgres": "node scripts/prepare-postgres-runtime.mjs",

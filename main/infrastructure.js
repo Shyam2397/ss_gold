@@ -198,17 +198,20 @@ function safeSaveWindowState() {
   }
 }
 
-// Add port checking function
+// Add port checking function. A port counts as occupied when ANY family
+// (IPv4 127.0.0.1 or IPv6 ::1) already listens on it - dev servers like Vite
+// bind localhost which may resolve to ::1 only, invisible to an IPv4-only probe.
 function isPortAvailable(port) {
-  return new Promise((resolve) => {
-    const server = net.createServer();
-    server.once('error', () => resolve(false));
-    server.once('listening', () => {
-      server.close();
-      resolve(true);
-    });
-    server.listen(port);
+  const familyFree = (host) => new Promise((resolve) => {
+    const socket = net.connect({ port, host });
+    const done = (free) => { try { socket.destroy(); } catch (_) {} resolve(free); };
+    socket.once('connect', () => done(false));
+    socket.once('error', () => done(true));
+    socket.setTimeout(1500, () => done(true));
   });
+  return Promise.all([familyFree('127.0.0.1'), familyFree('::1')]).then(
+    ([v4Free, v6Free]) => v4Free && v6Free
+  );
 }
 
 // Add function to find available port
@@ -224,8 +227,11 @@ async function findAvailablePort(startPort) {
 function killPort(port) {
   return new Promise((resolve) => {
     const platform = process.platform;
+    // Plain `netstat -ano` covers TCP, TCPv6, UDP and UDPv6; the parser below
+    // keeps only TCP/TCPv6 LISTENING rows. (`-p tcp` alone hides [::1] sockets,
+    // which let orphaned dev servers survive cleanup and squat on ports.)
     const cmd = platform === 'win32'
-      ? 'netstat -ano -p tcp'
+      ? 'netstat -ano'
       : `lsof -i :${port} -t`;
 
     exec(cmd, (error, stdout) => {
@@ -240,7 +246,8 @@ function killPort(port) {
           .split(/\r?\n/)
           .map((line) => {
             const columns = line.trim().split(/\s+/);
-            if (columns.length < 5 || columns[0].toUpperCase() !== 'TCP') return null;
+            if (columns.length < 5) return null;
+            if (!/^tcp(v6)?$/i.test(columns[0])) return null;
             if (!columns[1].endsWith(`:${port}`) || columns[3].toUpperCase() !== 'LISTENING') return null;
             return Number.parseInt(columns[4], 10);
           })
