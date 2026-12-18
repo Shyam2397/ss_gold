@@ -22,6 +22,7 @@ export const DEFAULT_COMPANY_DETAILS = {
   website: '',
   gstin: '',
   logo: '',
+  whatsappNumber: '',
 };
 
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
@@ -54,6 +55,7 @@ export const resolvePrintCompany = (details) => ({
   website: cleanText(details?.website),
   gstin: cleanText(details?.gstin),
   logo: cleanText(details?.logo) || FALLBACK_COMPANY_LOGO,
+  whatsappNumber: normalizeWhatsAppNumber(details?.whatsappNumber),
 });
 
 export const companyAddressLines = (details) => {
@@ -73,6 +75,19 @@ export const formatCompanyAddress = (details) => companyAddressLines(details).jo
 export const formatCompanyPhone = (details) => {
   const phone = cleanText(details?.phone) || cleanText(details?.alternatePhone);
   return phone ? `Ph.No: ${phone}` : '';
+};
+
+// WhatsApp Business number: digits only. Accepts a 10-digit Indian mobile or
+// a 91-prefixed 12-digit number and stores the canonical 10-digit form.
+export const normalizeWhatsAppNumber = (value) => {
+  let digits = String(value ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+  return digits;
+};
+
+export const isValidWhatsAppNumber = (value) => {
+  const digits = normalizeWhatsAppNumber(value);
+  return digits === '' || /^[6-9]\d{9}$/.test(digits);
 };
 
 export const escapeHtml = (value) => {

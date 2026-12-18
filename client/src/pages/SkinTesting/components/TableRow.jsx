@@ -95,11 +95,14 @@ const TableRow = React.memo(({
 
       const printCompany = resolvePrintCompany(companyDetails);
       const contactPhone = printCompany.phone || printCompany.alternatePhone;
+      const hasContact = Boolean(printCompany.whatsappNumber || contactPhone);
       const companyFooter = [
         `*${printCompany.name}*,`,
         formatCompanyAddress(printCompany),
-        contactPhone ? 'For any doubt/clarification, please contact' : '',
-        contactPhone,
+        hasContact ? 'For any doubt/clarification, please contact' : '',
+        printCompany.whatsappNumber
+          ? `WhatsApp: ${printCompany.whatsappNumber}`
+          : contactPhone,
       ].filter(Boolean);
 
       messageLines.push('', ...companyFooter);

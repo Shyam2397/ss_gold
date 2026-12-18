@@ -13,7 +13,8 @@ const toCamelCase = (row) => ({
   email: row.email,
   website: row.website,
   gstin: row.gstin,
-  logo: row.logo
+  logo: row.logo,
+  whatsappNumber: row.whatsapp_number
 });
 
 const getCompanyDetails = async (req, res) => {
@@ -33,7 +34,8 @@ const getCompanyDetails = async (req, res) => {
         email: '',
         website: '',
         gstin: '',
-        logo: ''
+        logo: '',
+        whatsappNumber: ''
       });
     }
     res.json(toCamelCase(result.rows[0]));
@@ -56,14 +58,15 @@ const saveCompanyDetails = async (req, res) => {
     email,
     website,
     gstin,
-    logo
+    logo,
+    whatsappNumber
   } = req.body;
 
   const sql = `
     INSERT INTO company_details (
       id, name, tagline, address, city, state, pincode, phone,
-      alternate_phone, email, website, gstin, logo
-    ) VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      alternate_phone, email, website, gstin, logo, whatsapp_number
+    ) VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
     ON CONFLICT (id) DO UPDATE SET
       name = EXCLUDED.name,
       tagline = EXCLUDED.tagline,
@@ -77,6 +80,7 @@ const saveCompanyDetails = async (req, res) => {
       website = EXCLUDED.website,
       gstin = EXCLUDED.gstin,
       logo = EXCLUDED.logo,
+      whatsapp_number = EXCLUDED.whatsapp_number,
       updated_at = CURRENT_TIMESTAMP
     RETURNING *
   `;
@@ -94,7 +98,8 @@ const saveCompanyDetails = async (req, res) => {
       email,
       website,
       gstin,
-      logo
+      logo,
+      whatsappNumber ? String(whatsappNumber).replace(/\D/g, '') || null : null
     ]);
     res.json(toCamelCase(result.rows[0]));
   } catch (err) {

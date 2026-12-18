@@ -284,6 +284,7 @@ const createCompanyDetailsTable = async (db = pool) => {
       website VARCHAR(150),
       gstin VARCHAR(50),
       logo TEXT,
+      whatsapp_number VARCHAR(20),
       created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
     )
@@ -293,6 +294,7 @@ const createCompanyDetailsTable = async (db = pool) => {
     await db.query(createTableSQL);
     // Migrations for tables created before newer schema versions
     await db.query('ALTER TABLE company_details ADD COLUMN IF NOT EXISTS logo TEXT');
+    await db.query('ALTER TABLE company_details ADD COLUMN IF NOT EXISTS whatsapp_number VARCHAR(20)');
     await db.query('ALTER TABLE company_details DROP COLUMN IF EXISTS footer_message');
   } catch (err) {
     console.error('Error creating company_details table:', err);

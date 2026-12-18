@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getApi } from "../../../services/api";
 import { useCompanyDetails as useCompanyDetailsContext } from "../../../context/CompanyDetailsContext";
-import { DEFAULT_COMPANY_DETAILS } from "../constants";
+import { DEFAULT_COMPANY_DETAILS, isValidWhatsAppNumber, normalizeWhatsAppNumber } from "../../../lib/companyBranding";
 import { fileToDataUrl, resizeImageDataUrl, MAX_LOGO_SIZE } from "../utils/imageUtils";
 import { evaluateCompanyBinding } from "../../../../../shared/companyBinding.mjs";
 
@@ -85,10 +85,18 @@ export const useCompanySettings = (showMessage) => {
   }, [companyBinding]);
 
   const saveCompanyDetails = useCallback(async () => {
+    if (!isValidWhatsAppNumber(companyDetails.whatsappNumber)) {
+      showMessage("error", "WhatsApp Business number must be a valid 10-digit mobile number (91 prefix allowed).");
+      return;
+    }
     setCompanySaveStatus("saving");
+    const payload = {
+      ...companyDetails,
+      whatsappNumber: normalizeWhatsAppNumber(companyDetails.whatsappNumber),
+    };
     try {
       const api = await getApi();
-      const response = await api.put("/api/company-details", companyDetails);
+      const response = await api.put("/api/company-details", payload);
       const parsed = { ...DEFAULT_COMPANY_DETAILS, ...response.data };
       setSavedCompanyDetails(parsed);
       setCompanyDetails(parsed);

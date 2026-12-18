@@ -14,7 +14,9 @@ import {
   FiRefreshCw,
   FiCheckCircle,
 } from "react-icons/fi";
+import { FaWhatsapp } from "react-icons/fa";
 import { TextField } from "../fields";
+import { normalizeWhatsAppNumber } from "../../../../lib/companyBranding";
 
 const CompanyForm = ({
   companyDetails,
@@ -112,6 +114,15 @@ const CompanyForm = ({
           value={companyDetails.alternatePhone}
           onChange={(v) => onChangeField("alternatePhone", v)}
           placeholder="optional phone number"
+        />
+        <TextField
+          id="company-whatsapp"
+          label="WhatsApp number"
+          icon={FaWhatsapp}
+          type="tel"
+          value={companyDetails.whatsappNumber}
+          onChange={(v) => onChangeField("whatsappNumber", normalizeWhatsAppNumber(v))}
+          placeholder="10-digit mobile (optional)"
         />
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

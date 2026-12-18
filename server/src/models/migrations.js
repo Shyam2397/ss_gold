@@ -9,6 +9,7 @@ const MIGRATIONS = [
   require('./migrations/0002-indexes'),
   require('./migrations/0003-triggers'),
   require('./migrations/0004-token-counter'),
+  require('./migrations/0005-company-whatsapp'),
 ];
 
 const CORE_TABLES = [
