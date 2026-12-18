@@ -17,6 +17,7 @@ export default function SpotOverlay({
   onSelect,
 }) {
   const ref = useRef(null);
+  const cursorRef = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
   useEffect(() => {
@@ -47,6 +48,23 @@ export default function SpotOverlay({
     const elH = areaH * photoScale;
     if (elW / elH > ir) return { w: elH * ir, h: elH };
     return { w: elW, h: elW / ir };
+  };
+
+  // The OS "crosshair" cursor is a thin system glyph that is not reliably
+  // visible in the packaged app, so we also render an explicit pointer that
+  // tracks the cursor. Style is mutated directly (no React re-render per move)
+  // and the element is pointer-events-none, so it never interferes with clicks.
+  const handlePointerMove = (event) => {
+    const el = ref.current;
+    const cursor = cursorRef.current;
+    if (!el || !cursor) return;
+    const rect = el.getBoundingClientRect();
+    cursor.style.transform = `translate(${event.clientX - rect.left}px, ${event.clientY - rect.top}px) translate(-50%, -50%)`;
+    cursor.style.opacity = '1';
+  };
+
+  const handlePointerLeave = () => {
+    if (cursorRef.current) cursorRef.current.style.opacity = '0';
   };
 
   const handleClick = (event) => {
@@ -80,8 +98,30 @@ export default function SpotOverlay({
         data-no-refocus="true"
         className="absolute inset-0 z-10 cursor-crosshair"
         onClick={handleClick}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={handlePointerLeave}
         title="Click a jewellery spot to magnify"
       />
+      {/* Custom pointer: sibling of the click layer so it stacks above the
+          arrows (z-20) and highlight (z-30); never intercepts input. */}
+      <div
+        ref={cursorRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 top-0 z-40 opacity-0"
+        style={{ transform: 'translate(-100px, -100px)' }}
+      >
+        <svg width="26" height="26" viewBox="0 0 26 26" style={{ display: 'block' }}>
+          <g fill="none" stroke="#111827" strokeWidth="4" strokeLinecap="round">
+            <circle cx="13" cy="13" r="8" />
+            <path d="M13 1v6M13 19v6M1 13h6M19 13h6" />
+          </g>
+          <g fill="none" stroke="#FFD700" strokeWidth="2" strokeLinecap="round">
+            <circle cx="13" cy="13" r="8" />
+            <path d="M13 1v6M13 19v6M1 13h6M19 13h6" />
+          </g>
+          <circle cx="13" cy="13" r="1.6" fill="#FFD700" stroke="#111827" strokeWidth="1" />
+        </svg>
+      </div>
       {/* Highlight is a separate, non-interactive layer above the arrows (z-20)
           so the circle is always drawn over them. */}
       {spot && (

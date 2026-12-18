@@ -15,7 +15,7 @@ const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
  * accurate across photo scaling and never mutates the underlying image.
  */
 export function useJewelleryMagnifier(photoUrl) {
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(false);
   const [selection, setSelection] = useState(null);
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
   const [magnifierSize, setMagnifierSize] = useState(DEFAULT_MAGNIFIER_SIZE);
@@ -32,6 +32,10 @@ export function useJewelleryMagnifier(photoUrl) {
   // Load the (already displayed) photo into an off-DOM image element so the
   // magnifier can sample real pixels without touching the uploaded file.
   useEffect(() => {
+    // The magnifier is strictly manual: any photo change (upload, replace,
+    // remove, Studio re-encode) returns it to OFF. It only re-opens via the
+    // toggle button.
+    setEnabled(false);
     if (!photoUrl) {
       setImage(null);
       setSelection(null);
