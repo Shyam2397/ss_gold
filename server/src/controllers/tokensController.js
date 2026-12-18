@@ -1,5 +1,6 @@
 const { pool } = require('../config/database');
 const { handleDatabaseError } = require('../middleware/errorHandler');
+const { checkDateParam, checkTimeParam } = require('../utils/dates');
 
 // The tokens table is created centrally by createTokensTable() in
 // models/tables.js via initializeTables() - no table creation at module load.
@@ -143,6 +144,12 @@ const comparePosition = (a, b) =>
 
 const createToken = async (req, res) => {
   const { tokenNo, date, time, code, name, test, weight, sample, amount } = req.body;
+  // DATE/TIME columns must receive ISO values - a display-formatted
+  // 'DD-MM-YYYY' is parsed per session DateStyle and can fail or shift a day.
+  const dateError = checkDateParam(date) || checkTimeParam(time);
+  if (dateError) {
+    return res.status(400).json({ error: dateError });
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -195,7 +202,7 @@ const createToken = async (req, res) => {
     const result = await client.query(
       `INSERT INTO tokens (token_no, date, time, code, name, test, weight, sample, amount, is_paid) 
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0) 
-       RETURNING id, token_no, date, time, code, name, test, weight, sample, amount, is_paid`,
+       RETURNING id, token_no, TO_CHAR(date, 'YYYY-MM-DD') as date, time, code, name, test, weight, sample, amount, is_paid`,
       [finalTokenNo, date, time, code, name, test, weight, sample, amount]
     );
     await client.query('COMMIT');
@@ -232,6 +239,10 @@ const createToken = async (req, res) => {
 
 const updateToken = async (req, res) => {
   const { tokenNo, date, time, code, name, test, weight, sample, amount } = req.body;
+  const dateError = checkDateParam(date) || checkTimeParam(time);
+  if (dateError) {
+    return res.status(400).json({ error: dateError });
+  }
   const client = await pool.connect();
   
   try {
@@ -256,7 +267,7 @@ const updateToken = async (req, res) => {
        SET token_no = $1, date = $2, time = $3, code = $4, name = $5, 
            test = $6, weight = $7, sample = $8, amount = $9 
        WHERE id = $10 
-       RETURNING id, token_no, date, time, code, name, test, weight, sample, amount, is_paid`,
+       RETURNING id, token_no, TO_CHAR(date, 'YYYY-MM-DD') as date, time, code, name, test, weight, sample, amount, is_paid`,
       [tokenNo, date, time, code, name, test, weight, sample, amount, req.params.id]
     );
 

@@ -21,3 +21,4 @@ postgres-runtime/
 
 # Generated license public key (scripts/prepare-license-key.mjs) - regenerated per build
 main/license-key.generated.js
+release-*/

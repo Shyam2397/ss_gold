@@ -56,18 +56,21 @@ const AddExpenseContent = () => {
   };
 
   const handleEditExpense = (expense) => {
-    // Handle date with timezone - create a date object and format it as YYYY-MM-DD
+    // Handle date without timezone math: 'YYYY-MM-DD' is used verbatim, and
+    // anything else is read via local components so the calendar day cannot
+    // shift across timezones.
     let formattedDate = '';
+    const toLocalISODate = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     try {
-      const dateObj = new Date(expense.date);
-      if (!isNaN(dateObj.getTime())) {
-        const localDate = new Date(dateObj.getTime() - (dateObj.getTimezoneOffset() * 60000));
-        formattedDate = localDate.toISOString().split('T')[0];
+      if (typeof expense.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(expense.date)) {
+        formattedDate = expense.date.slice(0, 10);
       } else {
-        formattedDate = new Date().toISOString().split('T')[0]; // Fallback to today's date
+        const dateObj = new Date(expense.date);
+        formattedDate = isNaN(dateObj.getTime()) ? toLocalISODate(new Date()) : toLocalISODate(dateObj);
       }
     } catch (e) {
-      formattedDate = new Date().toISOString().split('T')[0]; // Fallback to today's date
+      formattedDate = toLocalISODate(new Date());
     }
 
     // Handle expense type - ensure we have the correct format

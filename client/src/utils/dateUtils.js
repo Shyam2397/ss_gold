@@ -103,3 +103,14 @@ export const formatDate = (date, formatStr = 'dd-MM-yyyy') => {
 export const toStorageDate = (date = new Date()) => format(date, 'yyyy-MM-dd');
 
 export const toStorageTime = (date = new Date()) => format(date, 'HH:mm:ss');
+
+// Converts any supported date representation (Date, ISO string, DD-MM-YYYY,
+// DD/MM/YYYY) into the 'yyyy-MM-dd' form PostgreSQL DATE columns require.
+// Returns '' for unparseable input so callers can reject it before submit -
+// a display-formatted 'DD-MM-YYYY' must never reach a DATE parameter, because
+// Postgres reads it per session DateStyle (MDY vs DMY) and can fail or shift
+// the calendar day.
+export const toISODateString = (value) => {
+  const parsed = toDate(value);
+  return parsed ? format(parsed, 'yyyy-MM-dd') : '';
+};

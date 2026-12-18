@@ -1,5 +1,6 @@
 const { pool } = require('../config/database');
 const { handleDatabaseError } = require('../middleware/errorHandler');
+const { checkDateParam, checkTimeParam } = require('../utils/dates');
 
 const getAllSkinTests = async (req, res) => {
   try {
@@ -102,6 +103,12 @@ const createSkinTest = async (req, res) => {
         detail: "date and time are required"
       });
     }
+    // DATE/TIME columns must receive ISO values - display-formatted
+    // 'DD-MM-YYYY' parses per session DateStyle and can fail or shift a day.
+    const dateError = checkDateParam(processedData.date) || checkTimeParam(processedData.time);
+    if (dateError) {
+      return res.status(400).json({ error: dateError });
+    }
 
     // Process numeric fields
     numericFields.forEach(field => {
@@ -187,6 +194,13 @@ const updateSkinTest = async (req, res) => {
     'ruthenium', 'osmium', 'rhodium', 'rhenium', 'indium',
     'titanium', 'palladium', 'platinum', 'others', 'remarks', 'code'
   ];
+
+  // This is a full-row update of NOT NULL date/time columns - both must be
+  // present and in Postgres-safe ISO format.
+  const dateError = checkDateParam(data.date) || checkTimeParam(data.time);
+  if (dateError) {
+    return res.status(400).json({ error: dateError });
+  }
 
   try {
     // First check if the record exists

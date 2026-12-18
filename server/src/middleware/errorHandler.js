@@ -27,6 +27,14 @@ const handleDatabaseError = (err, res, customMessage = "Internal server error") 
         detail: err.detail
       });
 
+    case '22007': // invalid_datetime_format
+    case '22008': // datetime_field_overflow (e.g. ambiguous date under MDY DateStyle)
+    case '22009': // invalid_time_zone_displacement_value
+      return res.status(400).json({
+        error: 'Invalid date or time value',
+        detail: err.detail || err.message
+      });
+
     case '28P01': // invalid_password
       return res.status(401).json({
         error: 'Authentication failed',

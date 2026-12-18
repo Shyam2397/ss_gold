@@ -105,15 +105,44 @@ export const processFormData = (formData) => {
   return processed;
 };
 
+// Date-only strings are handled by splitting, never via `new Date(str)`:
+// 'YYYY-MM-DD' parses as UTC midnight and `new Date('DD-MM-YYYY')` is
+// Invalid, so both used to shift the day (or pass DMY through raw) depending
+// on the browser's timezone.
+const ISO_DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})/;
+const DMY_DATE_ONLY = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/;
+
+const dateOnlyToISO = (dateStr) => {
+  const s = String(dateStr).trim();
+  let m = ISO_DATE_ONLY.exec(s);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = DMY_DATE_ONLY.exec(s);
+  if (m) {
+    return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  }
+  return null;
+};
+
+const dateOnlyToDMY = (iso) => {
+  const m = ISO_DATE_ONLY.exec(String(iso).trim());
+  if (!m) return null;
+  return `${m[3]}-${m[2]}-${m[1]}`;
+};
+
 // Date formatting utilities
 export const formatDateForDisplay = (dateStr) => {
   if (!dateStr) return '';
-  
-  // Create date in local timezone
+
+  // Date-only strings convert without touching the clock or timezone.
+  const dmy = dateOnlyToDMY(dateStr) || (() => {
+    const iso = dateOnlyToISO(dateStr);
+    return iso ? dateOnlyToDMY(iso) : null;
+  })();
+  if (dmy) return dmy;
+
   const date = new Date(dateStr);
   if (isNaN(date.getTime())) return dateStr;
-  
-  // Get the date components directly without timezone adjustment
+
   const day = date.getDate().toString().padStart(2, '0');
   const month = (date.getMonth() + 1).toString().padStart(2, '0');
   const year = date.getFullYear();
@@ -152,12 +181,15 @@ export const formatTimeForDisplay = (timeStr) => {
 
 export const formatDateForInput = (dateStr) => {
   if (!dateStr) return '';
-  
-  // Create date in local timezone
+
+  // Date-only strings convert without timezone math - this is the value that
+  // is submitted to the API, so it must be a real 'yyyy-MM-dd'.
+  const iso = dateOnlyToISO(dateStr);
+  if (iso) return iso;
+
   const date = new Date(dateStr);
   if (isNaN(date.getTime())) return dateStr;
-  
-  // Get date components without timezone adjustment
+
   const year = date.getFullYear();
   const month = (date.getMonth() + 1).toString().padStart(2, '0');
   const day = date.getDate().toString().padStart(2, '0');

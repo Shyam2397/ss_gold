@@ -1,4 +1,5 @@
 const { pool } = require('../config/database');
+const { checkDateParam, checkTimeParam } = require('../utils/dates');
 
 const getAllPureExchanges = async (req, res) => {
   const sql = `SELECT 
@@ -41,6 +42,11 @@ const createPureExchange = async (req, res) => {
 
   if (!token_no) {
     return res.status(400).json({ error: 'Token number is required' });
+  }
+
+  const dateError = checkDateParam(date) || checkTimeParam(time);
+  if (dateError) {
+    return res.status(400).json({ error: dateError });
   }
 
   // Check if pure exchange with token number already exists
@@ -93,6 +99,11 @@ const updatePureExchange = async (req, res) => {
     exGold,
     exWeight
   } = req.body;
+
+  const dateError = checkDateParam(date) || checkTimeParam(time);
+  if (dateError) {
+    return res.status(400).json({ error: dateError });
+  }
 
   const sql = `
     UPDATE pure_exchange SET

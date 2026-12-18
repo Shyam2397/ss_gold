@@ -1,4 +1,11 @@
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
+
+// Return DATE columns as 'YYYY-MM-DD' text. node-pg's default parser builds a
+// local-midnight Date, which JSON.stringify emits as a UTC instant - for
+// UTC+ timezones that serializes to the PREVIOUS calendar day (e.g. a stored
+// 2026-12-17 leaves the API as 2026-12-16T18:30:00.000Z). ISO text is
+// unambiguous and matches what the TO_CHAR(...) selects already return.
+types.setTypeParser(types.builtins.DATE, (value) => value);
 
 const defaultConfig = {
   user: process.env.DB_USER || 'postgres',

@@ -1,4 +1,5 @@
 const { pool } = require('../config/database');
+const { checkDateParam, checkTimeParam } = require('../utils/dates');
 
 // Create a new cash adjustment
 const createCashAdjustment = async (req, res) => {
@@ -12,6 +13,14 @@ const createCashAdjustment = async (req, res) => {
     entered_by,
     remarks
   } = req.body;
+
+  const dateError = checkDateParam(date) || checkTimeParam(time);
+  if (dateError) {
+    return res.status(400).json({
+      success: false,
+      message: dateError
+    });
+  }
 
   try {
     const result = await pool.query(
@@ -143,7 +152,15 @@ const updateCashAdjustment = async (req, res) => {
     entered_by,
     remarks
   } = req.body;
-  
+
+  const dateError = checkDateParam(date) || checkTimeParam(time);
+  if (dateError) {
+    return res.status(400).json({
+      success: false,
+      message: dateError
+    });
+  }
+
   try {
     const result = await pool.query(
       `UPDATE cash_adjustments 

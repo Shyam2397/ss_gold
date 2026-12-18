@@ -34,6 +34,7 @@ import useToken from './hooks/useTokenQuery';
 // Utils
 import { preloadImages, convertImageToBase64, generatePrintContent } from './utils/printUtils';
 import { getPreference } from '../../lib/preferences';
+import { toISODateString } from '../../utils/dateUtils';
 
 import { tokenReducer, initialState } from './reducers/tokenReducer';
 
@@ -392,12 +393,20 @@ const TokenPage = () => {
       dispatch({ type: 'SET_FIELD', field: 'error', value: "Amount cannot be negative." });
       return false;
     }
+    // state.date is the DD-MM-YYYY display value; it must convert to a real
+    // calendar date before it can be serialized for the API.
+    if (!toISODateString(state.date)) {
+      dispatch({ type: 'SET_FIELD', field: 'error', value: "Date is invalid." });
+      return false;
+    }
     return true;
-  }, [state.code, state.name, state.weight, state.sample, state.amount]);
+  }, [state.code, state.name, state.weight, state.sample, state.amount, state.date]);
 
   const getTokenData = useCallback(() => ({
     tokenNo: state.tokenNo,
-    date: state.date,
+    // state.date is the DD-MM-YYYY display string; the API/DB boundary needs
+    // ISO 'yyyy-MM-dd' - Postgres parses DD-MM-YYYY per session DateStyle.
+    date: toISODateString(state.date),
     time: state.time,
     code: state.code,
     name: state.name,
@@ -529,7 +538,9 @@ const TokenPage = () => {
       // refetch interval keep the list fresh, so nothing is refetched here.
       resetAfterSave();
 
-      const printContent = generatePrintContent(tokenData, printLogo, company);
+      // tokenData.date is ISO for the API; the receipt prints the DD-MM-YYYY
+      // display value kept in state.date.
+      const printContent = generatePrintContent({ ...tokenData, date: state.date }, printLogo, company);
 
       if (isElectronEnv) {
         dispatch({ type: 'SET_FIELD', field: 'success', value: 'Sending to printer...' });
@@ -555,7 +566,7 @@ const TokenPage = () => {
       isBusyRef.current = false;
       dispatch({ type: 'SET_FIELD', field: 'isBusy', value: false });
     }
-  }, [getTokenData, companyDetails, state.editMode, state.editId, validateForm, saveToken, resetAfterSave]);
+  }, [getTokenData, companyDetails, state.editMode, state.editId, state.date, validateForm, saveToken, resetAfterSave]);
 
   // Prints the current form without persisting it. The token number is not
   // consumed and the form is left untouched, so the operator can reprint a
@@ -588,7 +599,7 @@ const TokenPage = () => {
 
     try {
       const printLogo = await getPrintLogo(company.logo);
-      const printContent = generatePrintContent(tokenData, printLogo, company);
+      const printContent = generatePrintContent({ ...tokenData, date: state.date }, printLogo, company);
 
       if (isElectronEnv) {
         dispatch({ type: 'SET_FIELD', field: 'success', value: 'Sending to printer...' });
@@ -614,7 +625,7 @@ const TokenPage = () => {
       isBusyRef.current = false;
       setIsPrintOnlyBusy(false);
     }
-  }, [getTokenData, companyDetails, validateForm]);
+  }, [getTokenData, companyDetails, state.date, validateForm]);
 
   // The filter itself, kept out of the debounce so the effect below can
   // re-apply an active query synchronously when the token list changes.
